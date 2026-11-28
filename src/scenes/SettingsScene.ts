@@ -9,6 +9,7 @@ import { GameAction, GamepadBrand, GamepadButtonId, inputSystem } from '../syste
 import { net } from '../systems/MultiplayerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
 import { isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 type SettingsTab = 'game' | 'audio' | 'gamepad' | 'keyboard';
 
@@ -68,6 +69,7 @@ export class SettingsScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupMenuViewport(this);
     this.activeTab = 'game';
     this.tabFocusIdx = 0;
     this.focusArea = 'list';
@@ -77,7 +79,7 @@ export class SettingsScene extends Phaser.Scene {
     this.lastPadConnected = inputSystem.isGamepadConnected();
     this.lastPadBrand = inputSystem.gamepadBrand;
 
-    this.add.rectangle(180, 135, 360, 270, 0x0e0c21);
+    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
 
     addPixelText(this, 16, 16, 'SETTINGS', 16, 0xf49ac1, 0, 0.5);
     this.padStatusTxt = addPixelText(this, 344, 16, '', 8, 0x66ffd9, 1, 0.5);
@@ -129,57 +131,59 @@ export class SettingsScene extends Phaser.Scene {
 
     this.buildCreditsOverlay();
 
-    this.input.keyboard?.on('keydown-ESC', onBack);
-    this.input.keyboard?.on('keydown-TAB', (ev: KeyboardEvent) => {
-      if (this.creditsOverlay.visible) return;
-      ev.preventDefault();
-      const nextIdx = (this.tabFocusIdx + 1) % this.tabButtons.length;
-      this.selectTab(this.tabButtons[nextIdx].tab);
-    });
-    this.input.keyboard?.on('keydown-LEFT', () => {
-      if (this.creditsOverlay.visible) return;
-      if (this.activeTab === 'gamepad') {
-        this.changeLayout(-1);
-      } else if (this.optionRows.length > 0) {
-        this.optionRows[this.listFocusIdx]?.onChange(-1);
-        this.refreshOptionValues();
-      }
-    });
-    this.input.keyboard?.on('keydown-RIGHT', () => {
-      if (this.creditsOverlay.visible) return;
-      if (this.activeTab === 'gamepad') {
-        this.changeLayout(1);
-      } else if (this.optionRows.length > 0) {
-        this.optionRows[this.listFocusIdx]?.onChange(1);
-        this.refreshOptionValues();
-      }
-    });
-    this.input.keyboard?.on('keydown-UP', () => {
-      if (this.creditsOverlay.visible) return;
-      if (this.optionRows.length > 0) {
-        SoundSystem.playSwing();
-        this.listFocusIdx = (this.listFocusIdx - 1 + this.optionRows.length) % this.optionRows.length;
-        this.refreshFocus();
-      }
-    });
-    this.input.keyboard?.on('keydown-DOWN', () => {
-      if (this.creditsOverlay.visible) return;
-      if (this.optionRows.length > 0) {
-        SoundSystem.playSwing();
-        this.listFocusIdx = (this.listFocusIdx + 1) % this.optionRows.length;
-        this.refreshFocus();
-      }
-    });
-    this.input.keyboard?.on('keydown-ENTER', () => {
-      if (this.creditsOverlay.visible) {
-        this.closeCreditsModal();
-        return;
-      }
-      if (this.optionRows.length > 0) {
-        this.optionRows[this.listFocusIdx]?.onChange(1);
-        this.refreshOptionValues();
-      }
-    });
+    if (!isAndroidTvBuild()) {
+      this.input.keyboard?.on('keydown-ESC', onBack);
+      this.input.keyboard?.on('keydown-TAB', (ev: KeyboardEvent) => {
+        if (this.creditsOverlay.visible) return;
+        ev.preventDefault();
+        const nextIdx = (this.tabFocusIdx + 1) % this.tabButtons.length;
+        this.selectTab(this.tabButtons[nextIdx].tab);
+      });
+      this.input.keyboard?.on('keydown-LEFT', () => {
+        if (this.creditsOverlay.visible) return;
+        if (this.activeTab === 'gamepad') {
+          this.changeLayout(-1);
+        } else if (this.optionRows.length > 0) {
+          this.optionRows[this.listFocusIdx]?.onChange(-1);
+          this.refreshOptionValues();
+        }
+      });
+      this.input.keyboard?.on('keydown-RIGHT', () => {
+        if (this.creditsOverlay.visible) return;
+        if (this.activeTab === 'gamepad') {
+          this.changeLayout(1);
+        } else if (this.optionRows.length > 0) {
+          this.optionRows[this.listFocusIdx]?.onChange(1);
+          this.refreshOptionValues();
+        }
+      });
+      this.input.keyboard?.on('keydown-UP', () => {
+        if (this.creditsOverlay.visible) return;
+        if (this.optionRows.length > 0) {
+          SoundSystem.playSwing();
+          this.listFocusIdx = (this.listFocusIdx - 1 + this.optionRows.length) % this.optionRows.length;
+          this.refreshFocus();
+        }
+      });
+      this.input.keyboard?.on('keydown-DOWN', () => {
+        if (this.creditsOverlay.visible) return;
+        if (this.optionRows.length > 0) {
+          SoundSystem.playSwing();
+          this.listFocusIdx = (this.listFocusIdx + 1) % this.optionRows.length;
+          this.refreshFocus();
+        }
+      });
+      this.input.keyboard?.on('keydown-ENTER', () => {
+        if (this.creditsOverlay.visible) {
+          this.closeCreditsModal();
+          return;
+        }
+        if (this.optionRows.length > 0) {
+          this.optionRows[this.listFocusIdx]?.onChange(1);
+          this.refreshOptionValues();
+        }
+      });
+    }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleNav(dir));
     this.unsubBtn = inputSystem.onButton((btn) => this.handleButton(btn));

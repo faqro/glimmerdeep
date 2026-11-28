@@ -3,7 +3,8 @@ import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { isMobileMode, NavDir } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
-import { steamSystem } from '../systems/SteamSystem';
+import { isGooglePlayBuild, steamSystem } from '../systems/SteamSystem';
+import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 type LeaderboardTab = 'Solo Speedrun' | 'Co-op Speedrun';
 
@@ -44,11 +45,12 @@ export class LeaderboardScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupMenuViewport(this);
     this.activeTab = 'Solo Speedrun';
     this.focusIdx = 3;
     this.loadSeq = 0;
 
-    this.add.rectangle(180, 135, 360, 270, 0x0e0c21);
+    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
     addPixelText(this, 180, 18, 'LEADERBOARDS', 16, 0xf49ac1, 0.5, 0.5);
 
     this.soloTabBg = this.add.image(108, 42, 'ui_btn').setDisplaySize(134, 18);
@@ -68,7 +70,16 @@ export class LeaderboardScene extends Phaser.Scene {
 
     // Bottom buttons
     this.steamBtn = this.add.image(124, 246, 'ui_btn').setDisplaySize(132, 18);
-    this.steamTxt = addPixelText(this, 124, 246, 'OPEN IN STEAM', 8, 0x66ffd9, 0.5, 0.5);
+    this.steamTxt = addPixelText(
+      this,
+      124,
+      246,
+      isGooglePlayBuild() ? 'OPEN PLAY GAMES' : 'OPEN IN STEAM',
+      8,
+      0x66ffd9,
+      0.5,
+      0.5
+    );
     this.backBtn = this.add.image(274, 246, 'ui_btn').setDisplaySize(96, 18);
     this.backTxt = addPixelText(this, 274, 246, 'BACK', 8, 0xffffff, 0.5, 0.5);
 
@@ -81,7 +92,7 @@ export class LeaderboardScene extends Phaser.Scene {
     };
     const onOpenSteam = () => {
       SoundSystem.playPickup();
-      void steamSystem.openLeaderboardOverlay();
+      void steamSystem.openLeaderboardOverlay(this.activeTab);
     };
     const onBack = () => {
       SoundSystem.playHit();
@@ -94,12 +105,14 @@ export class LeaderboardScene extends Phaser.Scene {
       this.steamBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onOpenSteam);
       this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
 
-      this.input.keyboard?.on('keydown-ESC', onBack);
-      this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left', selectTab));
-      this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right', selectTab));
-      this.input.keyboard?.on('keydown-UP', () => this.handleNav('up', selectTab));
-      this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down', selectTab));
-      this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(selectTab, onOpenSteam, onBack));
+      if (!isAndroidTvBuild()) {
+        this.input.keyboard?.on('keydown-ESC', onBack);
+        this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left', selectTab));
+        this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right', selectTab));
+        this.input.keyboard?.on('keydown-UP', () => this.handleNav('up', selectTab));
+        this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down', selectTab));
+        this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(selectTab, onOpenSteam, onBack));
+      }
     }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleNav(dir, selectTab));

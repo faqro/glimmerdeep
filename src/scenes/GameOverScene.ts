@@ -4,6 +4,7 @@ import { SoundSystem } from '../audio/SoundSystem';
 import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
+import { getMenuViewportWidth, setupMenuViewport } from '../utils/TvLayout';
 
 export interface GameOverData {
   victory: boolean;
@@ -21,6 +22,7 @@ export class GameOverScene extends Phaser.Scene {
   }
 
   create(data: GameOverData): void {
+    setupMenuViewport(this);
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('menu');
     net.onLobbyUpdate = undefined;
@@ -33,7 +35,7 @@ export class GameOverScene extends Phaser.Scene {
     net.onPeerJoined = undefined;
     net.onPeerLeft = undefined;
 
-    this.add.rectangle(180, 135, 360, 270, 0x0b0917);
+    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917);
     const glow = this.add
       .image(180, 90, 'glow_soft')
       .setScale(3.5)

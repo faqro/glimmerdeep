@@ -6,6 +6,7 @@ import { inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
 import { isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
 import { getDailySeed } from '../utils/SeededGenerator';
+import { getMenuViewportWidth, setupMenuViewport } from '../utils/TvLayout';
 
 export class LobbyScene extends Phaser.Scene {
   private playerRows: Phaser.GameObjects.Container[] = [];
@@ -34,12 +35,13 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupMenuViewport(this);
     this.isReady = net.mode === 'host';
     this.mobileFocusIndex = 2;
     this.connectTimedOut = false;
     this.triedAlternateBackend = false;
     this.switchNetBtn = undefined;
-    this.add.rectangle(180, 135, 360, 270, 0x0e0c21);
+    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
 
     addPixelText(this, 180, 24, 'CO-OP LOBBY', 16, 0xf49ac1, 0.5, 0.5);
 

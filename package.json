@@ -1,6 +1,6 @@
 {
   "name": "glimmerdeep",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "16-bit top-down action roguelike",
   "main": "electron/main.cjs",
   "type": "commonjs",
@@ -9,7 +9,9 @@
     "dev:mobile": "vite --config vite.mobile.config.ts",
     "build": "tsc --noEmit && vite build",
     "build:mobile": "tsc --noEmit && vite build --config vite.mobile.config.ts",
+    "build:tv": "tsc --noEmit && vite build --config vite.tv.config.ts",
     "android:sync": "npm run build:mobile && npx cap sync android",
+    "android:sync:tv": "npm run build:tv && npx cap sync android",
     "android:build": "npm run android:sync && cd android && gradlew.bat assembleDebug",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
@@ -20,7 +22,7 @@
     "dist:mac-steam": "npx electron-builder --mac dir --config.extraMetadata.steamworks=true"
   },
   "build": {
-    "appId": "com.faqro.glimmerdeep",
+    "appId": "com.orion.glimmerdeep",
     "productName": "Glimmerdeep",
     "directories": {
       "output": "release-electron"

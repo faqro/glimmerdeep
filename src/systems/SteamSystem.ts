@@ -1,3 +1,5 @@
+import { registerPlugin } from '@capacitor/core';
+
 export type SteamAchievementId =
   | 'ACH_FIRST_BLOOD'
   | 'ACH_BOSS_SLAYER'
@@ -73,6 +75,56 @@ export function isSteamworksBuild(): boolean {
   return false;
 }
 
+export function isGooglePlayBuild(): boolean {
+  return import.meta.env.VITE_GOOGLE_PLAY === 'true';
+}
+
+interface PlayServicesPlugin {
+  isAvailable(): Promise<{ available: boolean; authenticated: boolean; billingReady: boolean }>;
+  signIn(): Promise<{ authenticated: boolean }>;
+  getPlayerName(): Promise<{ name: string | null }>;
+  getPlayerId(): Promise<{ id: string | null }>;
+  hasAvatarDlc(options?: { sku?: string }): Promise<{ unlocked: boolean }>;
+  purchaseAvatarDlc(options?: { sku?: string }): Promise<{ unlocked: boolean; cancelled?: boolean; error?: string }>;
+  unlockAchievement(options: { id: string }): Promise<{ ok: boolean }>;
+  submitLeaderboardTime(options: { leaderboardId: string; timeMs: number }): Promise<{ ok: boolean }>;
+  getLeaderboardData(options: { leaderboardId: string }): Promise<{
+    available: boolean;
+    bestTimeMs: number | null;
+    clears: number;
+    entries: Array<{ rank: number; name: string; timeMs: number; isSelf?: boolean }>;
+  }>;
+  openLeaderboardOverlay(options?: { leaderboardId?: string }): Promise<{ ok: boolean }>;
+  cloudReadFile(options: { name: string }): Promise<{ content: string | null }>;
+  cloudWriteFile(options: { name: string; content: string }): Promise<{ ok: boolean }>;
+}
+
+const playServices = registerPlugin<PlayServicesPlugin>('PlayServices');
+
+let cachedPgsAchMap: Record<string, string> | null = null;
+function getPgsAchievementId(id: SteamAchievementId): string {
+  if (!cachedPgsAchMap) {
+    try {
+      const raw = import.meta.env.VITE_PGS_ACHIEVEMENT_MAP;
+      cachedPgsAchMap = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      cachedPgsAchMap = {};
+    }
+  }
+  return cachedPgsAchMap[id] || id;
+}
+
+function getPgsLeaderboardId(name: 'Solo Speedrun' | 'Co-op Speedrun'): string {
+  if (name === 'Co-op Speedrun') {
+    return import.meta.env.VITE_PGS_LB_COOP || '';
+  }
+  return import.meta.env.VITE_PGS_LB_SOLO || '';
+}
+
+function getPlayIapSku(): string {
+  return import.meta.env.VITE_PLAY_IAP_SKU || 'glimmerdeep_skins_pets';
+}
+
 class SteamSystem {
   private unlocked = new Set<string>();
   private _hasAvatarDlc = false;
@@ -106,6 +158,17 @@ class SteamSystem {
   }
 
   public async refreshPlayerName(): Promise<string | null> {
+    if (isGooglePlayBuild()) {
+      try {
+        const res = await playServices.getPlayerName();
+        if (res?.name && res.name.trim().length > 0) {
+          this._playerName = res.name.trim().slice(0, 12);
+        }
+      } catch {
+        // ignore
+      }
+      return this._playerName;
+    }
     if (!isSteamworksBuild()) return null;
     try {
       const name = await window.glimmerdeepDesktop?.getPlayerName();
@@ -120,13 +183,22 @@ class SteamSystem {
 
   public isAvatarDlcUnlocked(): boolean {
     if (hasAdminMasterUnlock()) return true;
-    return isSteamworksBuild() && this._hasAvatarDlc;
+    return (isSteamworksBuild() || isGooglePlayBuild()) && this._hasAvatarDlc;
   }
 
   public async refreshDlcStatus(): Promise<boolean> {
     if (hasAdminMasterUnlock()) {
       this._hasAvatarDlc = true;
       return true;
+    }
+    if (isGooglePlayBuild()) {
+      try {
+        const res = await playServices.hasAvatarDlc({ sku: getPlayIapSku() });
+        this._hasAvatarDlc = Boolean(res?.unlocked);
+      } catch {
+        this._hasAvatarDlc = false;
+      }
+      return this._hasAvatarDlc;
     }
     if (!isSteamworksBuild()) {
       this._hasAvatarDlc = false;
@@ -140,9 +212,36 @@ class SteamSystem {
     return this._hasAvatarDlc;
   }
 
+  public async purchaseAvatarDlc(): Promise<boolean> {
+    if (hasAdminMasterUnlock()) {
+      this._hasAvatarDlc = true;
+      return true;
+    }
+    if (!isGooglePlayBuild()) return false;
+    try {
+      const res = await playServices.purchaseAvatarDlc({ sku: getPlayIapSku() });
+      if (res?.unlocked) {
+        this._hasAvatarDlc = true;
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
   public async unlockAchievement(id: SteamAchievementId): Promise<void> {
     if (this.unlocked.has(id)) return;
     this.unlocked.add(id);
+    if (isGooglePlayBuild()) {
+      try {
+        const pgsId = getPgsAchievementId(id);
+        if (pgsId) await playServices.unlockAchievement({ id: pgsId });
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (!isSteamworksBuild()) return;
     try {
       await window.glimmerdeepDesktop?.unlockAchievement(id);
@@ -152,6 +251,16 @@ class SteamSystem {
   }
 
   public async submitSoloClearTime(timeMs: number): Promise<void> {
+    if (isGooglePlayBuild()) {
+      const lbId = getPgsLeaderboardId('Solo Speedrun');
+      if (!lbId || !Number.isFinite(timeMs) || timeMs <= 0) return;
+      try {
+        await playServices.submitLeaderboardTime({ leaderboardId: lbId, timeMs: Math.max(1, Math.round(timeMs)) });
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (!isSteamworksBuild()) return;
     try {
       await window.glimmerdeepDesktop?.submitLeaderboardTime('Solo Speedrun', timeMs);
@@ -161,6 +270,16 @@ class SteamSystem {
   }
 
   public async submitCoopClearTime(timeMs: number): Promise<void> {
+    if (isGooglePlayBuild()) {
+      const lbId = getPgsLeaderboardId('Co-op Speedrun');
+      if (!lbId || !Number.isFinite(timeMs) || timeMs <= 0) return;
+      try {
+        await playServices.submitLeaderboardTime({ leaderboardId: lbId, timeMs: Math.max(1, Math.round(timeMs)) });
+      } catch {
+        // ignore
+      }
+      return;
+    }
     if (!isSteamworksBuild()) return;
     try {
       await window.glimmerdeepDesktop?.submitLeaderboardTime('Co-op Speedrun', timeMs);
@@ -176,6 +295,25 @@ class SteamSystem {
     entries: Array<{ rank: number; name: string; timeMs: number; isSelf?: boolean }>;
     appId: number | null;
   }> {
+    if (isGooglePlayBuild()) {
+      const lbId = getPgsLeaderboardId(name);
+      if (!lbId) return { available: false, bestTimeMs: null, clears: 0, entries: [], appId: null };
+      try {
+        const res = await playServices.getLeaderboardData({ leaderboardId: lbId });
+        if (res) {
+          return {
+            available: Boolean(res.available),
+            bestTimeMs: res.bestTimeMs ?? null,
+            clears: res.clears ?? 0,
+            entries: Array.isArray(res.entries) ? res.entries : [],
+            appId: null,
+          };
+        }
+      } catch {
+        // ignore
+      }
+      return { available: false, bestTimeMs: null, clears: 0, entries: [], appId: null };
+    }
     if (!isSteamworksBuild()) {
       return { available: false, bestTimeMs: null, clears: 0, entries: [], appId: null };
     }
@@ -188,7 +326,16 @@ class SteamSystem {
     return { available: false, bestTimeMs: null, clears: 0, entries: [], appId: null };
   }
 
-  public async openLeaderboardOverlay(): Promise<boolean> {
+  public async openLeaderboardOverlay(name?: 'Solo Speedrun' | 'Co-op Speedrun'): Promise<boolean> {
+    if (isGooglePlayBuild()) {
+      try {
+        const lbId = name ? getPgsLeaderboardId(name) : '';
+        const res = await playServices.openLeaderboardOverlay(lbId ? { leaderboardId: lbId } : undefined);
+        return Boolean(res?.ok);
+      } catch {
+        return false;
+      }
+    }
     if (!isSteamworksBuild()) return false;
     try {
       return Boolean(await window.glimmerdeepDesktop?.openLeaderboardOverlay());
@@ -333,7 +480,7 @@ class SteamSystem {
   }
 
   public async syncFromCloud(onReload?: () => void): Promise<void> {
-    if (!isSteamworksBuild() || typeof localStorage === 'undefined') return;
+    if ((!isSteamworksBuild() && !isGooglePlayBuild()) || typeof localStorage === 'undefined') return;
     if (!this._cloudBeforeUnloadBound && typeof window !== 'undefined') {
       this._cloudBeforeUnloadBound = true;
       window.addEventListener('beforeunload', () => {
@@ -341,9 +488,15 @@ class SteamSystem {
       });
     }
     try {
-      const available = await window.glimmerdeepDesktop?.cloudIsAvailable();
-      if (!available) return;
-      const raw = await window.glimmerdeepDesktop?.cloudReadFile(CLOUD_SAVE_FILE);
+      let raw: string | null | undefined = null;
+      if (isGooglePlayBuild()) {
+        const res = await playServices.cloudReadFile({ name: CLOUD_SAVE_FILE });
+        raw = res?.content ?? null;
+      } else {
+        const available = await window.glimmerdeepDesktop?.cloudIsAvailable();
+        if (!available) return;
+        raw = await window.glimmerdeepDesktop?.cloudReadFile(CLOUD_SAVE_FILE);
+      }
       if (raw) {
         const parsed = JSON.parse(raw) as {
           version?: number;
@@ -412,10 +565,12 @@ class SteamSystem {
   }
 
   public async syncToCloud(): Promise<boolean> {
-    if (!isSteamworksBuild() || typeof localStorage === 'undefined') return false;
+    if ((!isSteamworksBuild() && !isGooglePlayBuild()) || typeof localStorage === 'undefined') return false;
     try {
-      const available = await window.glimmerdeepDesktop?.cloudIsAvailable();
-      if (!available) return false;
+      if (!isGooglePlayBuild()) {
+        const available = await window.glimmerdeepDesktop?.cloudIsAvailable();
+        if (!available) return false;
+      }
       const data: Record<string, string> = {};
       for (const key of CLOUD_SYNC_KEYS) {
         const val = localStorage.getItem(key);
@@ -430,6 +585,10 @@ class SteamSystem {
         updatedAt: now,
         data,
       });
+      if (isGooglePlayBuild()) {
+        const res = await playServices.cloudWriteFile({ name: CLOUD_SAVE_FILE, content: payload });
+        return Boolean(res?.ok);
+      }
       return Boolean(await window.glimmerdeepDesktop?.cloudWriteFile(CLOUD_SAVE_FILE, payload));
     } catch {
       return false;
@@ -437,7 +596,7 @@ class SteamSystem {
   }
 
   public scheduleCloudSync(): void {
-    if (!isSteamworksBuild() || typeof window === 'undefined') return;
+    if ((!isSteamworksBuild() && !isGooglePlayBuild()) || typeof window === 'undefined') return;
     if (this._cloudSyncTimer !== null) {
       window.clearTimeout(this._cloudSyncTimer);
     }

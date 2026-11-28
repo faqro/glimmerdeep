@@ -117,7 +117,7 @@ export class VirtualKeyboard {
   }
 
   private build(): void {
-    const dim = this.scene.add.rectangle(180, 135, 360, 270, 0x0b0917, 0.85).setInteractive();
+    const dim = this.scene.add.rectangle(180, 135, this.scene.scale.width, 270, 0x0b0917, 0.85).setInteractive();
     const panel = this.scene.add.image(180, 142, 'ui_panel').setDisplaySize(336, 212);
 
     this.titleTxt = addPixelText(this.scene, 180, 48, 'ENTER TEXT', 8, 0xf49ac1, 0.5, 0.5);

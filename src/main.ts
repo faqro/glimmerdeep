@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { isMobileMode } from './mobile/MobileInput';
 import { mountMobileShell } from './mobile/MobileShell';
+import { isAndroidTvBuild } from './utils/TvLayout';
 import { BootScene } from './scenes/BootScene';
 import { CreditsScene } from './scenes/CreditsScene';
 import { GameOverScene } from './scenes/GameOverScene';
@@ -22,7 +23,7 @@ if (isMobileMode()) {
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
   parent: 'game-container',
-  width: 360,
+  width: isAndroidTvBuild() ? 480 : 360,
   height: 270,
   backgroundColor: '#0b0917',
   pixelArt: true,

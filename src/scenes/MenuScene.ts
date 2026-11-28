@@ -10,7 +10,8 @@ import { inputSystem, localCoopSession } from '../systems/InputSystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import { net } from '../systems/MultiplayerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
-import { isDesktopBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import { isDesktopBuild, isGooglePlayBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 import { getDailySeed } from '../utils/SeededGenerator';
 
 const USERNAME_STORAGE_KEY = 'glimmerdeep_username';
@@ -27,6 +28,8 @@ export class MenuScene extends Phaser.Scene {
   private skinsBtnTxt?: Phaser.GameObjects.BitmapText;
   private petsBtnBg?: Phaser.GameObjects.Image;
   private petsBtnTxt?: Phaser.GameObjects.BitmapText;
+  private unlockDlcBtnBg?: Phaser.GameObjects.Image;
+  private unlockDlcBtnTxt?: Phaser.GameObjects.BitmapText;
   private selectedAvatarIndex = 0;
   private dlcUnlocked = false;
   private nameBoxBg!: Phaser.GameObjects.Rectangle;
@@ -59,6 +62,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupMenuViewport(this);
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('menu');
     net.disconnect();
@@ -72,7 +76,8 @@ export class MenuScene extends Phaser.Scene {
     this.mobileFocusIndex = 0;
     this.modalFocusIndex = 0;
     const isSteam = isSteamworksBuild();
-    if (isSteam) {
+    const isPlay = isGooglePlayBuild();
+    if (isSteam || isPlay) {
       this.playerName = steamSystem.getCachedPlayerName() || 'Wanderer';
       void steamSystem.refreshPlayerName().then((sn) => {
         if (sn && this.scene.isActive('MenuScene')) {
@@ -91,8 +96,9 @@ export class MenuScene extends Phaser.Scene {
       }
     }
 
+    const menuW = getMenuViewportWidth();
     this.add.image(180, 135, 'menu_splash');
-    this.add.rectangle(180, 135, 360, 270, 0x000000, 0.65);
+    this.add.rectangle(180, 135, menuW, 270, 0x000000, 0.65);
 
     for (let i = 0; i < 20; i++) {
       const fx = Phaser.Math.Between(16, 344);
@@ -145,6 +151,36 @@ export class MenuScene extends Phaser.Scene {
     this.skinsBtnTxt = addPixelText(this, 66, 152, 'SKINS', 8, 0x66ffd9, 0.5, 0.5).setVisible(false);
     this.petsBtnBg = this.add.image(126, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(false);
     this.petsBtnTxt = addPixelText(this, 126, 152, 'PETS', 8, 0x66ffd9, 0.5, 0.5).setVisible(false);
+    this.unlockDlcBtnBg = this.add
+      .image(96, 152, 'ui_btn')
+      .setDisplaySize(112, 16)
+      .setVisible(isPlay && !this.dlcUnlocked);
+    this.unlockDlcBtnTxt = addPixelText(this, 96, 152, 'UNLOCK SKINS/PETS', 8, 0xffe066, 0.5, 0.5).setVisible(
+      isPlay && !this.dlcUnlocked
+    );
+
+    const purchaseDlc = () => {
+      if (this.dlcUnlocked || this.joinModal.visible || !isPlay) return;
+      SoundSystem.playPickup();
+      void steamSystem.purchaseAvatarDlc().then((unlocked) => {
+        if (unlocked && this.scene.isActive('MenuScene')) {
+          this.dlcUnlocked = true;
+          this.applyDlcAvatarSelection();
+          this.refreshMobileFocus();
+        }
+      });
+    };
+    this.unlockDlcBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', purchaseDlc);
+    if (!isMobileMode()) {
+      this.unlockDlcBtnBg.on('pointerover', () => {
+        this.hoveredBg = this.unlockDlcBtnBg ?? null;
+        this.unlockDlcBtnBg?.setTexture('ui_btn_hover');
+      });
+      this.unlockDlcBtnBg.on('pointerout', () => {
+        if (this.hoveredBg === this.unlockDlcBtnBg) this.hoveredBg = null;
+        this.unlockDlcBtnBg?.setTexture('ui_btn');
+      });
+    }
 
     const openSkinBrowser = () => {
       if (!this.dlcUnlocked || this.joinModal.visible) return;
@@ -222,7 +258,7 @@ export class MenuScene extends Phaser.Scene {
     }
 
     const showLocalCoop = isDesktopBuild();
-    const showLeaderboard = isSteamworksBuild();
+    const showLeaderboard = isSteamworksBuild() || isGooglePlayBuild();
     const btnStep = showLeaderboard ? 21 : showLocalCoop ? 22 : 26;
     let btnY = showLeaderboard ? 80 : showLocalCoop ? 84 : 92;
 
@@ -293,7 +329,7 @@ export class MenuScene extends Phaser.Scene {
       this.scene.start('SettingsScene');
     });
 
-    this.add.rectangle(180, 248, 360, 28, 0x0b0917, 0.72);
+    this.add.rectangle(180, 248, menuW, 28, 0x0b0917, 0.72);
     this.bottomHintTxt = addPixelText(
       this,
       180,
@@ -306,7 +342,7 @@ export class MenuScene extends Phaser.Scene {
       336
     );
 
-    addPixelText(this, 354, 265, `v${version}`, 8, 0x6c5bb3, 1, 1);
+    addPixelText(this, isAndroidTvBuild() ? 414 : 354, 265, `v${version}`, 8, 0x6c5bb3, 1, 1);
 
     this.buildJoinModal();
 
@@ -439,7 +475,7 @@ export class MenuScene extends Phaser.Scene {
 
   private buildJoinModal(): void {
     this.joinModal = this.add.container(0, 0).setVisible(false).setDepth(30);
-    const dim = this.add.rectangle(180, 135, 360, 270, 0x0b0917, 0.78);
+    const dim = this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917, 0.78);
     if (!isMobileMode()) dim.setInteractive();
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(210, 114);
     const title = addPixelText(this, 180, 96, 'ENTER INVITE CODE', 8, 0xf49ac1, 0.5, 0.5);
@@ -575,6 +611,9 @@ export class MenuScene extends Phaser.Scene {
       }
       return 'Stick/D-Pad: Navigate | A: Select | B: Back';
     }
+    if (isAndroidTvBuild()) {
+      return 'D-Pad: Navigate | OK: Select | Back: Return';
+    }
     if (inputSystem.controlType === 'touch') {
       return 'Stick/D-Pad: Navigate | E/Space: Select';
     }
@@ -607,10 +646,12 @@ export class MenuScene extends Phaser.Scene {
     const skinsIdx = this.menuButtons.length + 1;
     const petsIdx = this.menuButtons.length + 2;
     const isSteam = isSteamworksBuild();
+    const hasUnlockBtn = isGooglePlayBuild() && !this.dlcUnlocked;
+    const hasLeftAction = this.dlcUnlocked || hasUnlockBtn;
 
     if (dir === 'up') {
       if (this.mobileFocusIndex === nameIdx) {
-        this.mobileFocusIndex = this.dlcUnlocked ? skinsIdx : lastBtnIdx;
+        this.mobileFocusIndex = hasLeftAction ? skinsIdx : lastBtnIdx;
       } else if (this.mobileFocusIndex === skinsIdx || this.mobileFocusIndex === petsIdx) {
         this.mobileFocusIndex = !isSteam ? nameIdx : lastBtnIdx;
       } else if (this.mobileFocusIndex === 0) {
@@ -622,7 +663,7 @@ export class MenuScene extends Phaser.Scene {
       if (this.mobileFocusIndex === skinsIdx || this.mobileFocusIndex === petsIdx) {
         this.mobileFocusIndex = !isSteam ? nameIdx : 0;
       } else if (this.mobileFocusIndex === nameIdx) {
-        this.mobileFocusIndex = this.dlcUnlocked ? skinsIdx : 0;
+        this.mobileFocusIndex = hasLeftAction ? skinsIdx : 0;
       } else if (this.mobileFocusIndex === lastBtnIdx) {
         this.mobileFocusIndex = 0;
       } else {
@@ -632,18 +673,18 @@ export class MenuScene extends Phaser.Scene {
       if (this.mobileFocusIndex === petsIdx) {
         this.mobileFocusIndex = skinsIdx;
       } else if (this.mobileFocusIndex < this.menuButtons.length) {
-        if (this.dlcUnlocked && this.mobileFocusIndex <= 2) {
-          this.mobileFocusIndex = petsIdx;
+        if (hasLeftAction && this.mobileFocusIndex <= 2) {
+          this.mobileFocusIndex = skinsIdx;
         } else if (!isSteam) {
           this.mobileFocusIndex = nameIdx;
-        } else if (this.dlcUnlocked) {
-          this.mobileFocusIndex = petsIdx;
+        } else if (hasLeftAction) {
+          this.mobileFocusIndex = skinsIdx;
         }
       }
     } else if (dir === 'right') {
-      if (this.mobileFocusIndex === skinsIdx) {
+      if (this.mobileFocusIndex === skinsIdx && this.dlcUnlocked) {
         this.mobileFocusIndex = petsIdx;
-      } else if (this.mobileFocusIndex === petsIdx || this.mobileFocusIndex === nameIdx) {
+      } else if (this.mobileFocusIndex === skinsIdx || this.mobileFocusIndex === petsIdx || this.mobileFocusIndex === nameIdx) {
         this.mobileFocusIndex = 0;
       }
     }
@@ -708,10 +749,22 @@ export class MenuScene extends Phaser.Scene {
     const nameIdx = this.menuButtons.length;
     const skinsIdx = this.menuButtons.length + 1;
     const petsIdx = this.menuButtons.length + 2;
+    const hasUnlockBtn = isGooglePlayBuild() && !this.dlcUnlocked;
 
-    if (this.mobileFocusIndex === skinsIdx && this.dlcUnlocked) {
-      SoundSystem.playPickup();
-      this.scene.start('SkinScene');
+    if (this.mobileFocusIndex === skinsIdx) {
+      if (this.dlcUnlocked) {
+        SoundSystem.playPickup();
+        this.scene.start('SkinScene');
+      } else if (hasUnlockBtn) {
+        SoundSystem.playPickup();
+        void steamSystem.purchaseAvatarDlc().then((unlocked) => {
+          if (unlocked && this.scene.isActive('MenuScene')) {
+            this.dlcUnlocked = true;
+            this.applyDlcAvatarSelection();
+            this.refreshMobileFocus();
+          }
+        });
+      }
       return;
     }
 
@@ -752,7 +805,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private refreshMobileFocus(): void {
-    const showFocus = isMobileMode() || inputSystem.controlType === 'gamepad';
+    const showFocus = isMobileMode() || isAndroidTvBuild() || inputSystem.controlType === 'gamepad';
     const nameIdx = this.menuButtons.length;
     const skinsIdx = this.menuButtons.length + 1;
     const petsIdx = this.menuButtons.length + 2;
@@ -777,6 +830,12 @@ export class MenuScene extends Phaser.Scene {
         (!showFocus && !this.joinModal.visible && this.hoveredBg === this.petsBtnBg);
       this.petsBtnBg?.setTexture(petsFocused ? 'ui_btn_hover' : 'ui_btn');
       this.petsBtnTxt?.setTint(petsFocused ? 0xffe066 : 0x66ffd9);
+    } else if (isGooglePlayBuild()) {
+      const unlockFocused =
+        (showFocus && !this.joinModal.visible && this.mobileFocusIndex === skinsIdx) ||
+        (!showFocus && !this.joinModal.visible && this.hoveredBg === this.unlockDlcBtnBg);
+      this.unlockDlcBtnBg?.setTexture(unlockFocused ? 'ui_btn_hover' : 'ui_btn');
+      this.unlockDlcBtnTxt?.setTint(unlockFocused ? 0xffffff : 0xffe066);
     }
 
     if (showFocus && !this.joinModal.visible && this.mobileFocusIndex === nameIdx) {
@@ -813,6 +872,8 @@ export class MenuScene extends Phaser.Scene {
     if (this.previewSprite?.active) {
       this.previewSprite.setTexture(`player_${entry.id}`, 0);
     }
+    this.unlockDlcBtnBg?.setVisible(false);
+    this.unlockDlcBtnTxt?.setVisible(false);
     this.skinsBtnBg?.setVisible(true);
     this.skinsBtnTxt?.setVisible(true);
     this.petsBtnBg?.setVisible(true);

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { addOutlinedPixelText, addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { net } from '../systems/MultiplayerSystem';
+import { getMenuViewportWidth, setupMenuViewport } from '../utils/TvLayout';
 
 interface CreditLine {
   text: string;
@@ -37,6 +38,7 @@ export class CreditsScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupMenuViewport(this);
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('credits');
 
@@ -50,7 +52,7 @@ export class CreditsScene extends Phaser.Scene {
     net.onPeerJoined = undefined;
     net.onPeerLeft = undefined;
 
-    this.add.rectangle(180, 135, 360, 270, 0x000000);
+    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x000000);
 
     this.showLine(0);
   }

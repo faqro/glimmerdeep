@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import splashUrl from '../assets/splash.webp';
+import splashTvUrl from '../assets/splash-tv.webp';
 import { PixelArtGenerator } from '../assets/PixelArtGenerator';
 import { registerPixelFont } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
@@ -7,6 +8,7 @@ import { inputSystem } from '../systems/InputSystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
 import { steamSystem } from '../systems/SteamSystem';
+import { isAndroidTvBuild } from '../utils/TvLayout';
 
 export class BootScene extends Phaser.Scene {
   constructor() {
@@ -14,7 +16,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload(): void {
-    this.load.image('menu_splash', splashUrl);
+    this.load.image('menu_splash', isAndroidTvBuild() ? splashTvUrl : splashUrl);
   }
 
   create(): void {

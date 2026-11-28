@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "com.glimmerdeep.game"
+    namespace = "com.orion.glimmerdeep"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.glimmerdeep.game"
+        applicationId "com.orion.glimmerdeep"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode System.getenv("VERSION_CODE")?.toInteger() ?: 1
@@ -14,6 +14,44 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+    flavorDimensions += "distribution"
+    productFlavors {
+        standalone {
+            dimension "distribution"
+            applicationId "com.orion.glimmerdeep"
+            buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "false"
+            buildConfigField "boolean", "IS_ANDROID_TV", "false"
+        }
+        playMobile {
+            dimension "distribution"
+            applicationId "com.orion.glimmerdeep"
+            versionCode((System.getenv("VERSION_CODE")?.toInteger() ?: 1) * 10 + 1)
+            buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "true"
+            buildConfigField "boolean", "IS_ANDROID_TV", "false"
+            resValue "string", "game_services_project_id", System.getenv("PLAY_GAMES_APP_ID") ?: "0"
+        }
+        playTv {
+            dimension "distribution"
+            applicationId "com.orion.glimmerdeep"
+            versionCode((System.getenv("VERSION_CODE")?.toInteger() ?: 1) * 10 + 2)
+            buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "true"
+            buildConfigField "boolean", "IS_ANDROID_TV", "true"
+            resValue "string", "game_services_project_id", System.getenv("PLAY_GAMES_APP_ID") ?: "0"
+        }
+    }
+    sourceSets {
+        playMobile {
+            java.srcDirs += 'src/play/java'
+            manifest.srcFile 'src/play/AndroidManifest.xml'
+        }
+        playTv {
+            java.srcDirs += 'src/play/java'
+            manifest.srcFile 'src/playTv/AndroidManifest.xml'
         }
     }
     signingConfigs {
@@ -54,6 +92,10 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+    playMobileImplementation 'com.android.billingclient:billing:7.1.1'
+    playMobileImplementation 'com.google.android.gms:play-services-games-v2:20.1.2'
+    playTvImplementation 'com.android.billingclient:billing:7.1.1'
+    playTvImplementation 'com.google.android.gms:play-services-games-v2:20.1.2'
 }
 
 apply from: 'capacitor.build.gradle'

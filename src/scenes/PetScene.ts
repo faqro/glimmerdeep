@@ -5,6 +5,7 @@ import { ALL_PETS, getSavedPetId, PET_STORAGE_KEY } from '../data/pets';
 import { isMobileMode, NavDir } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { steamSystem } from '../systems/SteamSystem';
+import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 const PETS_PER_PAGE = 12; // 4 cols x 3 rows
 
@@ -60,6 +61,7 @@ export class PetScene extends Phaser.Scene {
   }
 
   create(): void {
+    setupMenuViewport(this);
     this.page = 0;
     this.focusArea = 'grid';
     this.gridFocusIdx = 0;
@@ -73,7 +75,7 @@ export class PetScene extends Phaser.Scene {
       this.gridFocusIdx = idx % PETS_PER_PAGE;
     }
 
-    this.add.rectangle(180, 135, 360, 270, 0x0e0c21);
+    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
 
     addPixelText(this, 16, 16, 'PET BROWSER', 16, 0xf49ac1, 0, 0.5);
     this.currentTxt = addPixelText(this, 344, 16, '', 8, 0x66ffd9, 1, 0.5);
@@ -118,12 +120,14 @@ export class PetScene extends Phaser.Scene {
       this.nextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onNext);
       this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
 
-      this.input.keyboard?.on('keydown-ESC', onBack);
-      this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left'));
-      this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right'));
-      this.input.keyboard?.on('keydown-UP', () => this.handleNav('up'));
-      this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down'));
-      this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(onPrev, onNext, onBack));
+      if (!isAndroidTvBuild()) {
+        this.input.keyboard?.on('keydown-ESC', onBack);
+        this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left'));
+        this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right'));
+        this.input.keyboard?.on('keydown-UP', () => this.handleNav('up'));
+        this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down'));
+        this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(onPrev, onNext, onBack));
+      }
     }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleNav(dir));

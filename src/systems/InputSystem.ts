@@ -1,4 +1,5 @@
 import { isMobileMode, mobileInput, NavDir, VirtualButton } from '../mobile/MobileInput';
+import { isAndroidTvBuild } from '../utils/TvLayout';
 import { steamSystem } from './SteamSystem';
 
 export type ControlType = 'keyboard' | 'gamepad' | 'touch';
@@ -319,9 +320,30 @@ class InputSystem {
     if (typeof window === 'undefined' || this.started) return;
     this.started = true;
 
-    window.addEventListener('keydown', () => {
+    window.addEventListener('keydown', (ev) => {
       if (!isMobileMode()) {
         this.setControlType('keyboard');
+      }
+      if (isAndroidTvBuild() && (this.navListeners.size > 0 || this.buttonListeners.size > 0)) {
+        if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          this.emitNav('up');
+        } else if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          this.emitNav('down');
+        } else if (ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          this.emitNav('left');
+        } else if (ev.key === 'ArrowRight') {
+          ev.preventDefault();
+          this.emitNav('right');
+        } else if (ev.key === 'Enter' || ev.key === 'NumpadEnter' || ev.key === 'Select') {
+          ev.preventDefault();
+          this.emitButton('e');
+        } else if (ev.key === 'Escape' || ev.key === 'GoBack' || ev.key === 'BrowserBack') {
+          ev.preventDefault();
+          this.emitButton('esc');
+        }
       }
     });
 
