@@ -1,0 +1,27 @@
+schema-version = 1
+
+[package]
+title = "Glimmerdeep"
+version = "1.7.1"
+id = "com.orion.glimmerdeep"
+package-type = "application"
+icon = "assets/icon.png"
+
+[components]
+[[components.interactive]]
+id = "com.orion.glimmerdeep.main"
+runtime-module = "/com.amazon.kepler.webview.main@IKeplerWebView"
+launch-type = "singleton"
+categories = ["com.amazon.category.main"]
+
+[processes]
+[[processes.group]]
+component-ids = ["com.orion.glimmerdeep.main"]
+
+[offers]
+[[offers.interaction]]
+id = "com.orion.glimmerdeep.main"
+
+[wants]
+[[wants.service]]
+id = "com.amazon.iap.service"

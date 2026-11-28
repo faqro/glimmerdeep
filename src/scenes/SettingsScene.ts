@@ -8,7 +8,7 @@ import { getGamepadButtonTexture } from '../systems/ControlHints';
 import { GameAction, GamepadBrand, GamepadButtonId, inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
-import { isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import { isIapBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
 import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 type SettingsTab = 'game' | 'audio' | 'gamepad' | 'keyboard';
@@ -30,6 +30,7 @@ export class SettingsScene extends Phaser.Scene {
   private bottomFocusIdx = 0; // 0: BACK, 1: CREDITS
 
   private tabButtons: Array<{ tab: SettingsTab; bg: Phaser.GameObjects.Image; txt: Phaser.GameObjects.BitmapText }> = [];
+  private restoreIapStatus: 'RESTORE' | 'CHECKING...' | 'UNLOCKED' | 'NONE FOUND' = 'RESTORE';
   private padStatusTxt!: Phaser.GameObjects.BitmapText;
   private backBtn!: Phaser.GameObjects.Image;
   private backTxt!: Phaser.GameObjects.BitmapText;
@@ -600,7 +601,7 @@ export class SettingsScene extends Phaser.Scene {
   }
 
   private renderGameTab(): void {
-    this.renderOptionList('GRAPHICS & NETWORK', [
+    const rows: SettingOptionRow[] = [
       {
         label: 'FULLSCREEN',
         getValue: () => (this.scale.isFullscreen ? 'ON' : 'OFF'),
@@ -702,7 +703,25 @@ export class SettingsScene extends Phaser.Scene {
           this.startReplayTutorial();
         },
       },
-    ]);
+    ];
+    if (isIapBuild()) {
+      rows.push({
+        label: 'RESTORE IN-APP PURCHASES',
+        getValue: () => this.restoreIapStatus,
+        onChange: () => {
+          if (this.restoreIapStatus === 'CHECKING...') return;
+          SoundSystem.playPickup();
+          this.restoreIapStatus = 'CHECKING...';
+          this.refreshOptionValues();
+          void steamSystem.refreshDlcStatus().then((unlocked) => {
+            if (!this.scene.isActive('SettingsScene')) return;
+            this.restoreIapStatus = unlocked ? 'UNLOCKED' : 'NONE FOUND';
+            this.refreshOptionValues();
+          });
+        },
+      });
+    }
+    this.renderOptionList('GRAPHICS & NETWORK', rows);
   }
 
   private startReplayTutorial(): void {

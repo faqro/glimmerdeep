@@ -25,6 +25,7 @@ android {
             dimension "distribution"
             applicationId "com.orion.glimmerdeep"
             buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "false"
+            buildConfigField "boolean", "ENABLE_AMAZON_IAP", "false"
             buildConfigField "boolean", "IS_ANDROID_TV", "false"
         }
         playMobile {
@@ -32,6 +33,7 @@ android {
             applicationId "com.orion.glimmerdeep"
             versionCode((System.getenv("VERSION_CODE")?.toInteger() ?: 1) * 10 + 1)
             buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "true"
+            buildConfigField "boolean", "ENABLE_AMAZON_IAP", "false"
             buildConfigField "boolean", "IS_ANDROID_TV", "false"
             resValue "string", "game_services_project_id", System.getenv("PLAY_GAMES_APP_ID") ?: "0"
         }
@@ -40,8 +42,25 @@ android {
             applicationId "com.orion.glimmerdeep"
             versionCode((System.getenv("VERSION_CODE")?.toInteger() ?: 1) * 10 + 2)
             buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "true"
+            buildConfigField "boolean", "ENABLE_AMAZON_IAP", "false"
             buildConfigField "boolean", "IS_ANDROID_TV", "true"
             resValue "string", "game_services_project_id", System.getenv("PLAY_GAMES_APP_ID") ?: "0"
+        }
+        amazonFire {
+            dimension "distribution"
+            applicationId "com.orion.glimmerdeep"
+            versionCode((System.getenv("VERSION_CODE")?.toInteger() ?: 1) * 10 + 3)
+            buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "false"
+            buildConfigField "boolean", "ENABLE_AMAZON_IAP", "true"
+            buildConfigField "boolean", "IS_ANDROID_TV", "false"
+        }
+        amazonFireTv {
+            dimension "distribution"
+            applicationId "com.orion.glimmerdeep"
+            versionCode((System.getenv("VERSION_CODE")?.toInteger() ?: 1) * 10 + 4)
+            buildConfigField "boolean", "ENABLE_PLAY_SERVICES", "false"
+            buildConfigField "boolean", "ENABLE_AMAZON_IAP", "true"
+            buildConfigField "boolean", "IS_ANDROID_TV", "true"
         }
     }
     sourceSets {
@@ -51,7 +70,17 @@ android {
         }
         playTv {
             java.srcDirs += 'src/play/java'
+            res.srcDirs += 'src/tv/res'
             manifest.srcFile 'src/playTv/AndroidManifest.xml'
+        }
+        amazonFire {
+            java.srcDirs += 'src/amazon/java'
+            manifest.srcFile 'src/amazon/AndroidManifest.xml'
+        }
+        amazonFireTv {
+            java.srcDirs += 'src/amazon/java'
+            res.srcDirs += 'src/tv/res'
+            manifest.srcFile 'src/amazonFireTv/AndroidManifest.xml'
         }
     }
     signingConfigs {
@@ -96,6 +125,8 @@ dependencies {
     playMobileImplementation 'com.google.android.gms:play-services-games-v2:20.1.2'
     playTvImplementation 'com.android.billingclient:billing:7.1.1'
     playTvImplementation 'com.google.android.gms:play-services-games-v2:20.1.2'
+    amazonFireImplementation 'com.amazon.device:amazon-appstore-sdk:3.0.4'
+    amazonFireTvImplementation 'com.amazon.device:amazon-appstore-sdk:3.0.4'
 }
 
 apply from: 'capacitor.build.gradle'

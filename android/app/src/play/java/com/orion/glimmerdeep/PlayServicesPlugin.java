@@ -34,7 +34,7 @@ import java.util.List;
 
 @CapacitorPlugin(name = "PlayServices")
 public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListener {
-    private static final String DEFAULT_DLC_SKU = "glimmerdeep_skins_pets";
+    private static final String DEFAULT_DLC_SKU = "glimmerdeep_expansion";
     private static final int RC_LEADERBOARD_UI = 9004;
 
     private BillingClient billingClient;

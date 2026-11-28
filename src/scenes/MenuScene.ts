@@ -10,7 +10,13 @@ import { inputSystem, localCoopSession } from '../systems/InputSystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import { net } from '../systems/MultiplayerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
-import { isDesktopBuild, isGooglePlayBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import {
+  isDesktopBuild,
+  isGooglePlayBuild,
+  isIapBuild,
+  isSteamworksBuild,
+  steamSystem,
+} from '../systems/SteamSystem';
 import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 import { getDailySeed } from '../utils/SeededGenerator';
 
@@ -28,8 +34,6 @@ export class MenuScene extends Phaser.Scene {
   private skinsBtnTxt?: Phaser.GameObjects.BitmapText;
   private petsBtnBg?: Phaser.GameObjects.Image;
   private petsBtnTxt?: Phaser.GameObjects.BitmapText;
-  private unlockDlcBtnBg?: Phaser.GameObjects.Image;
-  private unlockDlcBtnTxt?: Phaser.GameObjects.BitmapText;
   private selectedAvatarIndex = 0;
   private dlcUnlocked = false;
   private nameBoxBg!: Phaser.GameObjects.Rectangle;
@@ -77,6 +81,7 @@ export class MenuScene extends Phaser.Scene {
     this.modalFocusIndex = 0;
     const isSteam = isSteamworksBuild();
     const isPlay = isGooglePlayBuild();
+    const hasIap = isIapBuild();
     if (isSteam || isPlay) {
       this.playerName = steamSystem.getCachedPlayerName() || 'Wanderer';
       void steamSystem.refreshPlayerName().then((sn) => {
@@ -147,53 +152,46 @@ export class MenuScene extends Phaser.Scene {
     });
 
     this.dlcUnlocked = steamSystem.isAvatarDlcUnlocked();
-    this.skinsBtnBg = this.add.image(66, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(false);
-    this.skinsBtnTxt = addPixelText(this, 66, 152, 'SKINS', 8, 0x66ffd9, 0.5, 0.5).setVisible(false);
-    this.petsBtnBg = this.add.image(126, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(false);
-    this.petsBtnTxt = addPixelText(this, 126, 152, 'PETS', 8, 0x66ffd9, 0.5, 0.5).setVisible(false);
-    this.unlockDlcBtnBg = this.add
-      .image(96, 152, 'ui_btn')
-      .setDisplaySize(112, 16)
-      .setVisible(isPlay && !this.dlcUnlocked);
-    this.unlockDlcBtnTxt = addPixelText(this, 96, 152, 'UNLOCK SKINS/PETS', 8, 0xffe066, 0.5, 0.5).setVisible(
-      isPlay && !this.dlcUnlocked
-    );
+    const showSkinsPets = this.dlcUnlocked || hasIap;
+    this.skinsBtnBg = this.add.image(66, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(showSkinsPets);
+    this.skinsBtnTxt = addPixelText(this, 66, 152, 'SKINS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
+    this.petsBtnBg = this.add.image(126, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(showSkinsPets);
+    this.petsBtnTxt = addPixelText(this, 126, 152, 'PETS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
 
-    const purchaseDlc = () => {
-      if (this.dlcUnlocked || this.joinModal.visible || !isPlay) return;
+    const openIapFor = (targetScene: 'SkinScene' | 'PetScene') => {
+      if (this.joinModal.visible || !hasIap) return;
       SoundSystem.playPickup();
       void steamSystem.purchaseAvatarDlc().then((unlocked) => {
         if (unlocked && this.scene.isActive('MenuScene')) {
           this.dlcUnlocked = true;
           this.applyDlcAvatarSelection();
           this.refreshMobileFocus();
+          this.scene.start(targetScene);
         }
       });
     };
-    this.unlockDlcBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', purchaseDlc);
-    if (!isMobileMode()) {
-      this.unlockDlcBtnBg.on('pointerover', () => {
-        this.hoveredBg = this.unlockDlcBtnBg ?? null;
-        this.unlockDlcBtnBg?.setTexture('ui_btn_hover');
-      });
-      this.unlockDlcBtnBg.on('pointerout', () => {
-        if (this.hoveredBg === this.unlockDlcBtnBg) this.hoveredBg = null;
-        this.unlockDlcBtnBg?.setTexture('ui_btn');
-      });
-    }
 
     const openSkinBrowser = () => {
-      if (!this.dlcUnlocked || this.joinModal.visible) return;
+      if (this.joinModal.visible) return;
+      if (!this.dlcUnlocked) {
+        openIapFor('SkinScene');
+        return;
+      }
       SoundSystem.playPickup();
       this.scene.start('SkinScene');
     };
     const openPetBrowser = () => {
-      if (!this.dlcUnlocked || this.joinModal.visible) return;
+      if (this.joinModal.visible) return;
+      if (!this.dlcUnlocked) {
+        openIapFor('PetScene');
+        return;
+      }
       SoundSystem.playPickup();
       this.scene.start('PetScene');
     };
+    this.skinsBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', openSkinBrowser);
+    this.petsBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', openPetBrowser);
     if (!isMobileMode()) {
-      this.skinsBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', openSkinBrowser);
       this.skinsBtnBg.on('pointerover', () => {
         this.hoveredBg = this.skinsBtnBg ?? null;
         this.skinsBtnBg?.setTexture('ui_btn_hover');
@@ -204,7 +202,6 @@ export class MenuScene extends Phaser.Scene {
         this.skinsBtnBg?.setTexture('ui_btn');
         this.skinsBtnTxt?.setTint(0x66ffd9);
       });
-      this.petsBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', openPetBrowser);
       this.petsBtnBg.on('pointerover', () => {
         this.hoveredBg = this.petsBtnBg ?? null;
         this.petsBtnBg?.setTexture('ui_btn_hover');
@@ -646,8 +643,7 @@ export class MenuScene extends Phaser.Scene {
     const skinsIdx = this.menuButtons.length + 1;
     const petsIdx = this.menuButtons.length + 2;
     const isSteam = isSteamworksBuild();
-    const hasUnlockBtn = isGooglePlayBuild() && !this.dlcUnlocked;
-    const hasLeftAction = this.dlcUnlocked || hasUnlockBtn;
+    const hasLeftAction = this.dlcUnlocked || isIapBuild();
 
     if (dir === 'up') {
       if (this.mobileFocusIndex === nameIdx) {
@@ -674,17 +670,17 @@ export class MenuScene extends Phaser.Scene {
         this.mobileFocusIndex = skinsIdx;
       } else if (this.mobileFocusIndex < this.menuButtons.length) {
         if (hasLeftAction && this.mobileFocusIndex <= 2) {
-          this.mobileFocusIndex = skinsIdx;
+          this.mobileFocusIndex = petsIdx;
         } else if (!isSteam) {
           this.mobileFocusIndex = nameIdx;
         } else if (hasLeftAction) {
-          this.mobileFocusIndex = skinsIdx;
+          this.mobileFocusIndex = petsIdx;
         }
       }
     } else if (dir === 'right') {
-      if (this.mobileFocusIndex === skinsIdx && this.dlcUnlocked) {
+      if (this.mobileFocusIndex === skinsIdx) {
         this.mobileFocusIndex = petsIdx;
-      } else if (this.mobileFocusIndex === skinsIdx || this.mobileFocusIndex === petsIdx || this.mobileFocusIndex === nameIdx) {
+      } else if (this.mobileFocusIndex === petsIdx || this.mobileFocusIndex === nameIdx) {
         this.mobileFocusIndex = 0;
       }
     }
@@ -749,28 +745,41 @@ export class MenuScene extends Phaser.Scene {
     const nameIdx = this.menuButtons.length;
     const skinsIdx = this.menuButtons.length + 1;
     const petsIdx = this.menuButtons.length + 2;
-    const hasUnlockBtn = isGooglePlayBuild() && !this.dlcUnlocked;
+    const hasIap = isIapBuild();
 
-    if (this.mobileFocusIndex === skinsIdx) {
+    if (this.mobileFocusIndex === skinsIdx && (this.dlcUnlocked || hasIap)) {
       if (this.dlcUnlocked) {
         SoundSystem.playPickup();
         this.scene.start('SkinScene');
-      } else if (hasUnlockBtn) {
+      } else {
         SoundSystem.playPickup();
         void steamSystem.purchaseAvatarDlc().then((unlocked) => {
           if (unlocked && this.scene.isActive('MenuScene')) {
             this.dlcUnlocked = true;
             this.applyDlcAvatarSelection();
             this.refreshMobileFocus();
+            this.scene.start('SkinScene');
           }
         });
       }
       return;
     }
 
-    if (this.mobileFocusIndex === petsIdx && this.dlcUnlocked) {
-      SoundSystem.playPickup();
-      this.scene.start('PetScene');
+    if (this.mobileFocusIndex === petsIdx && (this.dlcUnlocked || hasIap)) {
+      if (this.dlcUnlocked) {
+        SoundSystem.playPickup();
+        this.scene.start('PetScene');
+      } else {
+        SoundSystem.playPickup();
+        void steamSystem.purchaseAvatarDlc().then((unlocked) => {
+          if (unlocked && this.scene.isActive('MenuScene')) {
+            this.dlcUnlocked = true;
+            this.applyDlcAvatarSelection();
+            this.refreshMobileFocus();
+            this.scene.start('PetScene');
+          }
+        });
+      }
       return;
     }
 
@@ -818,7 +827,7 @@ export class MenuScene extends Phaser.Scene {
       b.txt.setTint(focused ? 0xffe066 : 0xffffff);
     });
 
-    if (this.dlcUnlocked) {
+    if (this.dlcUnlocked || isIapBuild()) {
       const skinsFocused =
         (showFocus && !this.joinModal.visible && this.mobileFocusIndex === skinsIdx) ||
         (!showFocus && !this.joinModal.visible && this.hoveredBg === this.skinsBtnBg);
@@ -830,12 +839,6 @@ export class MenuScene extends Phaser.Scene {
         (!showFocus && !this.joinModal.visible && this.hoveredBg === this.petsBtnBg);
       this.petsBtnBg?.setTexture(petsFocused ? 'ui_btn_hover' : 'ui_btn');
       this.petsBtnTxt?.setTint(petsFocused ? 0xffe066 : 0x66ffd9);
-    } else if (isGooglePlayBuild()) {
-      const unlockFocused =
-        (showFocus && !this.joinModal.visible && this.mobileFocusIndex === skinsIdx) ||
-        (!showFocus && !this.joinModal.visible && this.hoveredBg === this.unlockDlcBtnBg);
-      this.unlockDlcBtnBg?.setTexture(unlockFocused ? 'ui_btn_hover' : 'ui_btn');
-      this.unlockDlcBtnTxt?.setTint(unlockFocused ? 0xffffff : 0xffe066);
     }
 
     if (showFocus && !this.joinModal.visible && this.mobileFocusIndex === nameIdx) {
@@ -872,8 +875,6 @@ export class MenuScene extends Phaser.Scene {
     if (this.previewSprite?.active) {
       this.previewSprite.setTexture(`player_${entry.id}`, 0);
     }
-    this.unlockDlcBtnBg?.setVisible(false);
-    this.unlockDlcBtnTxt?.setVisible(false);
     this.skinsBtnBg?.setVisible(true);
     this.skinsBtnTxt?.setVisible(true);
     this.petsBtnBg?.setVisible(true);

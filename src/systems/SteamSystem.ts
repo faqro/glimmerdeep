@@ -79,6 +79,25 @@ export function isGooglePlayBuild(): boolean {
   return import.meta.env.VITE_GOOGLE_PLAY === 'true';
 }
 
+export function isAmazonBuild(): boolean {
+  return import.meta.env.VITE_AMAZON === 'true';
+}
+
+export function isVegaOsBuild(): boolean {
+  return import.meta.env.VITE_VEGA_OS === 'true';
+}
+
+export function isIapBuild(): boolean {
+  return isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild();
+}
+
+interface AmazonIapPlugin {
+  hasAvatarDlc(options?: { sku?: string }): Promise<{ unlocked: boolean }>;
+  purchaseAvatarDlc(options?: { sku?: string }): Promise<{ unlocked: boolean; cancelled?: boolean }>;
+}
+
+const amazonIap = registerPlugin<AmazonIapPlugin>('AmazonIap');
+
 interface PlayServicesPlugin {
   isAvailable(): Promise<{ available: boolean; authenticated: boolean; billingReady: boolean }>;
   signIn(): Promise<{ authenticated: boolean }>;
@@ -122,7 +141,7 @@ function getPgsLeaderboardId(name: 'Solo Speedrun' | 'Co-op Speedrun'): string {
 }
 
 function getPlayIapSku(): string {
-  return import.meta.env.VITE_PLAY_IAP_SKU || 'glimmerdeep_skins_pets';
+  return import.meta.env.VITE_AMAZON_IAP_SKU || import.meta.env.VITE_PLAY_IAP_SKU || 'glimmerdeep_expansion';
 }
 
 class SteamSystem {
@@ -183,7 +202,7 @@ class SteamSystem {
 
   public isAvatarDlcUnlocked(): boolean {
     if (hasAdminMasterUnlock()) return true;
-    return (isSteamworksBuild() || isGooglePlayBuild()) && this._hasAvatarDlc;
+    return (isSteamworksBuild() || isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild()) && this._hasAvatarDlc;
   }
 
   public async refreshDlcStatus(): Promise<boolean> {
@@ -195,6 +214,29 @@ class SteamSystem {
       try {
         const res = await playServices.hasAvatarDlc({ sku: getPlayIapSku() });
         this._hasAvatarDlc = Boolean(res?.unlocked);
+      } catch {
+        this._hasAvatarDlc = false;
+      }
+      return this._hasAvatarDlc;
+    }
+    if (isAmazonBuild()) {
+      try {
+        const res = await amazonIap.hasAvatarDlc({ sku: getPlayIapSku() });
+        this._hasAvatarDlc = Boolean(res?.unlocked);
+      } catch {
+        this._hasAvatarDlc = false;
+      }
+      return this._hasAvatarDlc;
+    }
+    if (isVegaOsBuild()) {
+      try {
+        const sku = getPlayIapSku();
+        if (typeof window !== 'undefined' && window.vegaIap?.hasEntitlement) {
+          this._hasAvatarDlc = Boolean(await window.vegaIap.hasEntitlement(sku));
+        } else {
+          this._hasAvatarDlc =
+            typeof localStorage !== 'undefined' && localStorage.getItem(`glimmerdeep_iap_${sku}`) === 'true';
+        }
       } catch {
         this._hasAvatarDlc = false;
       }
@@ -217,15 +259,49 @@ class SteamSystem {
       this._hasAvatarDlc = true;
       return true;
     }
-    if (!isGooglePlayBuild()) return false;
-    try {
-      const res = await playServices.purchaseAvatarDlc({ sku: getPlayIapSku() });
-      if (res?.unlocked) {
-        this._hasAvatarDlc = true;
-        return true;
+    const sku = getPlayIapSku();
+    if (isGooglePlayBuild()) {
+      try {
+        const res = await playServices.purchaseAvatarDlc({ sku });
+        if (res?.unlocked) {
+          this._hasAvatarDlc = true;
+          return true;
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
+      return false;
+    }
+    if (isAmazonBuild()) {
+      try {
+        const res = await amazonIap.purchaseAvatarDlc({ sku });
+        if (res?.unlocked) {
+          this._hasAvatarDlc = true;
+          return true;
+        }
+      } catch {
+        // ignore
+      }
+      return false;
+    }
+    if (isVegaOsBuild()) {
+      try {
+        if (typeof window !== 'undefined' && window.vegaIap?.purchase) {
+          const res = await window.vegaIap.purchase(sku);
+          if (res?.unlocked) {
+            this._hasAvatarDlc = true;
+            try {
+              localStorage.setItem(`glimmerdeep_iap_${sku}`, 'true');
+            } catch {
+              // ignore
+            }
+            return true;
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return false;
     }
     return false;
   }

@@ -42,6 +42,12 @@ interface GlimmerdeepDesktopBridge {
   onLobbyJoinInvite: (cb: (data: { roomId: string; signaling?: string; lobbyId?: string }) => void) => () => void;
 }
 
+interface VegaIapBridge {
+  hasEntitlement?: (sku: string) => Promise<boolean>;
+  purchase?: (sku: string) => Promise<{ unlocked: boolean }>;
+}
+
 interface Window {
   glimmerdeepDesktop?: GlimmerdeepDesktopBridge;
+  vegaIap?: VegaIapBridge;
 }

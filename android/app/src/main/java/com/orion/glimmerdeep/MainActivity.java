@@ -16,6 +16,13 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {
             }
         }
+        if (BuildConfig.ENABLE_AMAZON_IAP) {
+            try {
+                Class<?> pluginClass = Class.forName("com.orion.glimmerdeep.AmazonIapPlugin");
+                registerPlugin((Class<? extends Plugin>) pluginClass);
+            } catch (Exception ignored) {
+            }
+        }
         super.onCreate(savedInstanceState);
     }
 
