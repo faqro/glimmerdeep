@@ -47,7 +47,7 @@ Configure these under **Settings → Secrets and variables → Actions → Secre
 | Secret | Description |
 | --- | --- |
 | `STEAM_APP_ID` | Steamworks App ID (falls back to `480` if unset). |
-| `STEAM_DLC_APP_ID` | Steamworks DLC App ID for the Skins & Pets expansion (falls back to `0` if unset). |
+| `STEAM_DLC_APP_ID` | Steamworks DLC App ID for the Expansion Pack (falls back to `0` if unset). |
 | `STEAM_DEPOT_ID_WIN` | Steamworks Depot ID for Windows. |
 | `STEAM_DEPOT_ID_LINUX` | Steamworks Depot ID for Linux. |
 | `STEAM_DEPOT_ID_MAC` | Steamworks Depot ID for macOS. |
@@ -88,10 +88,10 @@ Configure these under **Settings → Secrets and variables → Actions → Varia
 | Variable | Workflow | Default | Description |
 | --- | --- | --- | --- |
 | `VITE_TURN_CREDENTIALS_URL` | `deploy.yml` | *(none)* | HTTPS URL of your deployed `glimmerdeep-turn` Cloudflare Worker for WebRTC TURN credentials. |
-| `PLAY_IAP_SKU` | `android-release.yml` | `glimmerdeep_expansion` | In-app product ID for the Skins & Pets expansion on Google Play. |
+| `PLAY_IAP_SKU` | `android-release.yml` | `glimmerdeep_expansion` | In-app product ID for the Expansion Pack on Google Play. |
 | `PLAY_MOBILE_TRACK` | `android-release.yml` | `internal` | Google Play release track for Mobile (`internal`, `alpha`, `beta`, `production`). |
 | `PLAY_TV_TRACK` | `android-release.yml` | `internal` | Google Play release track for Android TV (e.g. `internal` or your TV form-factor track). |
-| `AMAZON_IAP_SKU` | `android-release.yml` | `glimmerdeep_expansion` | In-app item SKU for the Skins & Pets expansion on Amazon Appstore & Vega OS (falls back to `PLAY_IAP_SKU`). |
+| `AMAZON_IAP_SKU` | `android-release.yml` | `glimmerdeep_expansion` | In-app item SKU for the Expansion Pack on Amazon Appstore & Vega OS (falls back to `PLAY_IAP_SKU`). |
 | `DISABLE_AMAZON_UPLOAD` | `android-release.yml` | `false` | Set to `true` to skip the Amazon Appstore CLI upload while still building downloadable Fire & Fire TV APK artifacts (useful for your first manual upload). |
 
 ---
@@ -107,7 +107,7 @@ Set these via `wrangler secret put` or in the **Cloudflare Dashboard → Workers
 
 ### 2. Steamworks Partner Portal
 - **App & Depots**: Configure Windows, Linux, and macOS depots matching `STEAM_DEPOT_ID_*`.
-- **DLC**: Create the Skins & Pets DLC matching `STEAM_DLC_APP_ID`.
+- **DLC**: Create the Expansion Pack DLC matching `STEAM_DLC_APP_ID`.
 - **Achievements**: Create the 19 `ACH_*` achievements (`ACH_FIRST_BLOOD`, `ACH_BOSS_SLAYER`, `ACH_FLOOR_3`, `ACH_FLOOR_6`, `ACH_EVERHEART_RESTORED`, `ACH_SOLO_CHAMPION`, `ACH_COOP_CHAMPION`, `ACH_HOARDER`, `ACH_LORE_SEEKER`, `ACH_ITEM_COLLECTOR`, `ACH_JOURNAL_MASTER`, `ACH_SECRET_ARSENAL`, `ACH_PERSISTENT`, `ACH_PINCUSHION`, `ACH_FRUGAL`, `ACH_COLD_HEARTED`, `ACH_PACIFIST`, `ACH_NO_HEAL`, `ACH_SPEEDRUNNER`).
 - **Stats**: Create integer stats `total_deaths`, `spike_stabs`, `solo_best_time_ms`, `solo_clears`, `mp_best_time_ms`, `mp_clears`.
 - **Leaderboards**: Create `Solo Speedrun` and `Co-op Speedrun` (sort: Ascending, display: Time / Milliseconds).

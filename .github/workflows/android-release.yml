@@ -435,6 +435,17 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Install Vega SDK prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq build-essential lz4
+
+      - name: Install Vega CLI & SDK
+        run: |
+          curl -fsSL https://sdk-installer.vega.labcollab.net/get_vvm.sh -o get_vvm.sh
+          printf 'y\nn\n' | bash get_vvm.sh
+          rm -f get_vvm.sh
+
       - name: Install dependencies
         run: npm ci
 
@@ -443,16 +454,28 @@ jobs:
           VITE_AMAZON_IAP_SKU: ${{ vars.AMAZON_IAP_SKU || vars.PLAY_IAP_SKU || 'glimmerdeep_expansion' }}
         run: npm run build:vega
 
-      - name: Package Vega OS VPKG
+      - name: Generate & Build Vega OS VPKG
         env:
           TAG_NAME: ${{ github.event.release.tag_name || github.run_number }}
         run: |
-          mkdir -p vega-pkg/assets release-artifacts
-          cp vega/manifest.toml vega-pkg/manifest.toml
-          cp -r dist-vega/* vega-pkg/
-          cp electron/icons/icon.png vega-pkg/assets/icon.png
-          cp android/app/src/tv/res/drawable-xhdpi/tv_banner.png vega-pkg/assets/tv_banner.png
-          (cd vega-pkg && zip -r "../release-artifacts/glimmerdeep-${TAG_NAME}-vega.vpkg" .)
+          source ~/vega/env
+          vega project generate --template helloWorld --name glimmerdeep --packageId com.orion.glimmerdeep --outputDir vega-app
+          mkdir -p vega-app/assets/web release-artifacts
+          cp -r dist-vega/* vega-app/assets/web/
+          cp electron/icons/icon.png vega-app/assets/icon.png
+          cp android/app/src/tv/res/drawable-xhdpi/tv_banner.png vega-app/assets/tv_banner.png
+          cd vega-app
+          npm install
+          npm run build:app
+          VPKG_FILE=$(find build/armv7-release -maxdepth 1 -name "*.vpkg" | head -n 1)
+          if [ -z "$VPKG_FILE" ]; then
+            VPKG_FILE=$(find build -name "*.vpkg" | head -n 1)
+          fi
+          if [ -z "$VPKG_FILE" ]; then
+            echo "No .vpkg file produced by Vega build" >&2
+            exit 1
+          fi
+          cp "$VPKG_FILE" "../release-artifacts/glimmerdeep-${TAG_NAME}-vega_armv7.vpkg"
 
       - name: Upload VPKG to GitHub Release
         if: github.event_name == 'release'
