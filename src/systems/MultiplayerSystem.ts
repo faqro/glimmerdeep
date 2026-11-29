@@ -18,7 +18,7 @@ const PLAYER_UID_STORAGE_KEY = 'glimmerdeep_player_uid';
 const HEARTBEAT_INTERVAL_MS = 3000;
 const PEER_STALE_TIMEOUT_MS = 12000;
 
-const NOSTR_RELAY_URLS = [
+export const NOSTR_RELAY_URLS = [
   'wss://fanfares.nostr1.com',
   'wss://nostr.overmind.lol',
   'wss://no.str.cr',
@@ -36,7 +36,7 @@ const NOSTR_RELAY_URLS = [
   'wss://relay.primal.net',
 ];
 
-const MQTT_RELAY_URLS = [
+export const MQTT_RELAY_URLS = [
   'wss://broker.emqx.io:8084/mqtt',
   'wss://public:public@public.cloud.shiftr.io',
   'wss://test.mosquitto.org:8081/mqtt',
@@ -72,7 +72,7 @@ function buildIceServers(dynamicTurnServers: RTCIceServer[] = []): RTCIceServer[
   return servers;
 }
 
-async function resolveIceServers(): Promise<RTCIceServer[]> {
+export async function resolveIceServers(): Promise<RTCIceServer[]> {
   const endpoint = (import.meta.env?.VITE_TURN_CREDENTIALS_URL as string | undefined)?.trim();
   if (!endpoint) return buildIceServers();
 

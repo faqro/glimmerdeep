@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { BIOMES } from '../data/biomes';
 import { BOSSES, ENEMIES } from '../data/enemies';
-import { ARTIFACTS, CONSUMABLES } from '../data/items';
+import { ARTIFACTS, CONSUMABLES, STATUS_EFFECTS } from '../data/items';
 import { getPetById, getSavedPetId, PetDef } from '../data/pets';
 import { ROOM_TEMPLATES } from '../data/roomTemplates';
 import { WEAPONS } from '../data/weapons';
@@ -14,6 +14,7 @@ import { inputSystem, localCoopSession } from '../systems/InputSystem';
 import { addItemToSlots, consumeUse, createItemInstance, hasArtifact, rollBossCombatItemId, rollRandomItemId, rollSecretChestItemId } from '../systems/InventorySystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import { net, NetRoomSync, NetWorldSync, SyncedProjectile } from '../systems/MultiplayerSystem';
+import { phoneControllerHost } from '../systems/PhoneControllerSystem';
 import { StatusEffectManager } from '../systems/StatusEffectSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
 import { grantAdminMasterUnlock, steamSystem } from '../systems/SteamSystem';
@@ -211,8 +212,9 @@ interface RunAchievementFlags {
 
 interface LocalPlayerActor {
   slotIndex: number;
-  inputType: 'gamepad' | 'keyboard';
+  inputType: 'gamepad' | 'keyboard' | 'phone';
   padIndex: number;
+  phonePeerId?: string;
   state: PlayerStateSnapshot;
   sprite: Phaser.Physics.Arcade.Sprite;
   wardRing: Phaser.GameObjects.Arc;
@@ -730,12 +732,15 @@ export class GameScene extends Phaser.Scene {
 
         const wr = this.add.circle(88, 88, 13, 0x6ef3ff, 0.12).setStrokeStyle(1, 0x6ef3ff, 0.85).setDepth(11).setVisible(false);
         const ar = this.add.circle(88, 88, 2, 0xffe066, 0.9).setStrokeStyle(1, 0x100d24, 0.9).setDepth(15).setVisible(false);
-        const nt = addPixelText(this, 88, 76, cfg.name, 8, tagColors[idx % tagColors.length], 0.5, 1).setDepth(14);
+        const nt = addPixelText(this, 88, 76, cfg.name, 8, tagColors[idx % tagColors.length], 0.5, 1)
+          .setDepth(14)
+          .setVisible(!settingsSystem.current.hideUsernames);
 
         this.localPlayers.push({
           slotIndex: idx,
           inputType: cfg.inputType,
           padIndex: cfg.padIndex,
+          phonePeerId: cfg.phonePeerId,
           state: st,
           sprite: sp,
           wardRing: wr,
@@ -1894,7 +1899,9 @@ export class GameScene extends Phaser.Scene {
           lp.state.vy = 0;
           lp.spikePinnedMs = 0;
           lp.sprite.setPosition(lp.state.x, lp.state.y).setVelocity(0, 0).setVisible(inThisRoom);
-          lp.nameTag.setPosition(lp.state.x, lp.state.y - 12).setVisible(inThisRoom);
+          lp.nameTag
+            .setPosition(lp.state.x, lp.state.y - 12)
+            .setVisible(inThisRoom && !settingsSystem.current.hideUsernames);
           return;
         }
         const off = this.localPlayers.length > 1 ? spread[idx % spread.length] : { dx: 0, dy: 0 };
@@ -1908,7 +1915,7 @@ export class GameScene extends Phaser.Scene {
         lp.state.vy = 0;
         lp.spikePinnedMs = 0;
         lp.sprite.setPosition(px, py).setVelocity(0, 0).setVisible(true);
-        lp.nameTag.setPosition(px, py - 12).setVisible(true);
+        lp.nameTag.setPosition(px, py - 12).setVisible(!settingsSystem.current.hideUsernames);
       });
       const petOwner = this.localPlayers.find((lp) => !lp.state.downed) ?? this.localPlayers[0];
       this.spawnOrResetPlayerPet(petOwner && !petOwner.state.downed ? petOwner.sprite.x : spawnX, petOwner && !petOwner.state.downed ? petOwner.sprite.y : spawnY);
@@ -3199,14 +3206,19 @@ export class GameScene extends Phaser.Scene {
       ? mobileInput.dpadActive || mobileInput.dpadDirX !== 0 || mobileInput.dpadDirY !== 0
         ? mobileInput.dpadAngle
         : this.playerState.aimAngle
-      : (this.activeLocalActor ? this.activeLocalActor.inputType === 'gamepad' : inputSystem.controlType === 'gamepad')
-        ? this.playerState.aimAngle
-        : Phaser.Math.Angle.Between(
-            this.playerSprite.x,
-            this.playerSprite.y,
-            this.input.activePointer.worldX,
-            this.input.activePointer.worldY
-          );
+      : this.activeLocalActor?.inputType === 'phone' && this.activeLocalActor.phonePeerId
+        ? phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId) ||
+          phoneControllerHost.hasDpadDir(this.activeLocalActor.phonePeerId)
+          ? phoneControllerHost.getDpadAngle(this.activeLocalActor.phonePeerId)
+          : this.playerState.aimAngle
+        : (this.activeLocalActor ? this.activeLocalActor.inputType === 'gamepad' : inputSystem.controlType === 'gamepad')
+          ? this.playerState.aimAngle
+          : Phaser.Math.Angle.Between(
+              this.playerSprite.x,
+              this.playerSprite.y,
+              this.input.activePointer.worldX,
+              this.input.activePointer.worldY
+            );
     this.playerState.aimAngle = angle;
 
     if (item && item.category === 'consumable') {
@@ -3448,7 +3460,9 @@ export class GameScene extends Phaser.Scene {
           downedLocal.state.x = this.playerSprite.x;
           downedLocal.state.y = this.playerSprite.y;
           downedLocal.sprite.setPosition(this.playerSprite.x, this.playerSprite.y).setFrame(0).setDepth(10).setVisible(true);
-          downedLocal.nameTag.setPosition(this.playerSprite.x, this.playerSprite.y - 12).setVisible(true);
+          downedLocal.nameTag
+            .setPosition(this.playerSprite.x, this.playerSprite.y - 12)
+            .setVisible(!settingsSystem.current.hideUsernames);
           SoundSystem.playHeal();
           this.spawnParticles(downedLocal.sprite.x, downedLocal.sprite.y, 0xffe066, 12);
           this.runFlags.revivedAnyone = true;
@@ -3496,7 +3510,9 @@ export class GameScene extends Phaser.Scene {
             lp.state.x = this.playerSprite.x;
             lp.state.y = this.playerSprite.y;
             lp.sprite.setPosition(this.playerSprite.x, this.playerSprite.y).setFrame(0).setDepth(10).setVisible(true);
-            lp.nameTag.setPosition(this.playerSprite.x, this.playerSprite.y - 12).setVisible(true);
+            lp.nameTag
+              .setPosition(this.playerSprite.x, this.playerSprite.y - 12)
+              .setVisible(!settingsSystem.current.hideUsernames);
             this.spawnParticles(lp.sprite.x, lp.sprite.y, 0xc084fc, 10);
           }
           SoundSystem.playHeal();
@@ -5255,11 +5271,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 4. Healing Shrine
-    if (this.specialObjs.shrine && !this.currentRoom.healingUsed && Phaser.Math.Distance.Between(px, py, this.specialObjs.shrine.x, this.specialObjs.shrine.y) < 32) {
+    if (
+      this.specialObjs.shrine &&
+      !this.hasActorUsedHealing(this.currentRoom, this.playerState.id) &&
+      Phaser.Math.Distance.Between(px, py, this.specialObjs.shrine.x, this.specialObjs.shrine.y) < 32
+    ) {
       const shrineX = this.specialObjs.shrine.x;
       const shrineY = this.specialObjs.shrine.y;
-      this.currentRoom.healingUsed = true;
-      this.specialObjs.shrine.setAlpha(0.45);
+      this.markActorUsedHealing(this.currentRoom, this.playerState.id);
       const heal = this.floor.modifier === 'lunar_bloom' ? 6 : 4;
       this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + heal);
       this.runFlags.healedAtAll = true;
@@ -5282,7 +5301,9 @@ export class GameScene extends Phaser.Scene {
           longestDowned.state.x = shrineX;
           longestDowned.state.y = shrineY + 12;
           longestDowned.sprite.setPosition(shrineX, shrineY + 12).setFrame(0).setDepth(10).setVisible(true);
-          longestDowned.nameTag.setPosition(shrineX, shrineY).setVisible(true);
+          longestDowned.nameTag
+            .setPosition(shrineX, shrineY)
+            .setVisible(!settingsSystem.current.hideUsernames);
           this.spawnParticles(longestDowned.sprite.x, longestDowned.sprite.y, 0x66ffd9, 10);
           this.ui.showToast(`Shrine restored +${heal} HP & revived ${longestDowned.state.name}!`, '#66ffd9');
           return;
@@ -5318,7 +5339,11 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 5. Event Altar
-    if (this.specialObjs.altar && !this.currentRoom.eventUsed && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
+    if (
+      this.specialObjs.altar &&
+      !this.hasActorUsedEvent(this.currentRoom, this.playerState.id) &&
+      Phaser.Math.Distance.Between(px, py, 88, 84) < 32
+    ) {
       this.triggerEventAltar();
       return;
     }
@@ -5358,7 +5383,9 @@ export class GameScene extends Phaser.Scene {
             longestDowned.state.x = pObj.x;
             longestDowned.state.y = pObj.y + 12;
             longestDowned.sprite.setPosition(pObj.x, pObj.y + 12).setFrame(0).setDepth(10).setVisible(true);
-            longestDowned.nameTag.setPosition(pObj.x, pObj.y).setVisible(true);
+            longestDowned.nameTag
+              .setPosition(pObj.x, pObj.y)
+              .setVisible(!settingsSystem.current.hideUsernames);
             this.runFlags.revivedAnyone = true;
             SoundSystem.playHeal();
             this.spawnParticles(pObj.x, pObj.y, 0xffe066, 12);
@@ -5586,9 +5613,65 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  private hasActorUsedHealing(room: RoomData, actorId: string): boolean {
+    if (localCoopSession.active) {
+      return Boolean(room.healingUsedBy?.includes(actorId)) || Boolean(room.healingUsed);
+    }
+    return Boolean(room.healingUsed);
+  }
+
+  private markActorUsedHealing(room: RoomData, actorId: string): void {
+    if (localCoopSession.active) {
+      if (!room.healingUsedBy) room.healingUsedBy = [];
+      if (!room.healingUsedBy.includes(actorId)) room.healingUsedBy.push(actorId);
+      const allUsed =
+        this.localPlayers.length > 0 &&
+        this.localPlayers.every((lp) => room.healingUsedBy!.includes(lp.state.id));
+      room.healingUsed = allUsed;
+      if (allUsed) this.specialObjs.shrine?.setAlpha(0.45);
+    } else {
+      room.healingUsed = true;
+      this.specialObjs.shrine?.setAlpha(0.45);
+    }
+  }
+
+  private hasActorUsedEvent(room: RoomData, actorId: string): boolean {
+    if (localCoopSession.active) {
+      return Boolean(room.eventUsedBy?.includes(actorId)) || Boolean(room.eventUsed);
+    }
+    return Boolean(room.eventUsed);
+  }
+
+  private markActorUsedEvent(room: RoomData, actorId: string): void {
+    if (localCoopSession.active) {
+      if (!room.eventUsedBy) room.eventUsedBy = [];
+      if (!room.eventUsedBy.includes(actorId)) room.eventUsedBy.push(actorId);
+      const allUsed =
+        this.localPlayers.length > 0 &&
+        this.localPlayers.every((lp) => room.eventUsedBy!.includes(lp.state.id));
+      room.eventUsed = allUsed;
+      if (allUsed) this.specialObjs.altar?.setAlpha(0.45);
+    } else {
+      room.eventUsed = true;
+      this.specialObjs.altar?.setAlpha(0.45);
+    }
+  }
+
+  private unmarkActorUsedEvent(room: RoomData, actorId: string): void {
+    if (localCoopSession.active) {
+      if (room.eventUsedBy) {
+        room.eventUsedBy = room.eventUsedBy.filter((id) => id !== actorId);
+      }
+      room.eventUsed = false;
+      this.specialObjs.altar?.setAlpha(1);
+    } else {
+      room.eventUsed = false;
+      this.specialObjs.altar?.setAlpha(1);
+    }
+  }
+
   private triggerEventAltar(): void {
-    this.currentRoom.eventUsed = true;
-    this.specialObjs.altar?.setAlpha(0.45);
+    this.markActorUsedEvent(this.currentRoom, this.playerState.id);
     const kind = this.currentRoom.eventKind ?? 'lore_stone';
 
     if (kind === 'fairy_circle') {
@@ -5604,8 +5687,7 @@ export class GameScene extends Phaser.Scene {
         SoundSystem.playPickup();
         this.ui.showToast('Wishing Well granted a gift!', '#ffe066');
       } else {
-        this.currentRoom.eventUsed = false;
-        this.specialObjs.altar?.setAlpha(1);
+        this.unmarkActorUsedEvent(this.currentRoom, this.playerState.id);
         this.ui.showToast('Need 5 shards for Wishing Well', '#b8a1ff');
       }
     } else if (kind === 'cursed_altar') {
@@ -6032,7 +6114,9 @@ export class GameScene extends Phaser.Scene {
       longestDowned.state.x = rx;
       longestDowned.state.y = ry;
       longestDowned.sprite.setPosition(rx, ry).setFrame(0).setDepth(10).setVisible(true);
-      longestDowned.nameTag.setPosition(rx, ry - 12).setVisible(true);
+      longestDowned.nameTag
+        .setPosition(rx, ry - 12)
+        .setVisible(!settingsSystem.current.hideUsernames);
       SoundSystem.playHeal();
       this.spawnParticles(rx, ry, 0x66ffd9, 12);
       this.ui.showToast(`${longestDowned.state.name} was ripped from the earth!`, '#66ffd9');
@@ -6309,13 +6393,24 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    phoneControllerHost.uiForwarding = this.paused || this.ui.isOverlayOpen();
+    phoneControllerHost.uiForwardPause = false;
+
+    if (localCoopSession.active && this.localPlayers.length > 0) {
+      this.reassignDisconnectedGamepads();
+    }
+
     if (isMobileMode() && (this.paused || this.ui.isOverlayOpen())) {
       mobileInput.clearQueuedActions();
     }
 
-    // Gamepad pause / overlay close
+    // Gamepad / Phone pause / overlay close
     const anyPadPause = localCoopSession.active
-      ? this.localPlayers.some((lp) => lp.inputType === 'gamepad' && inputSystem.consumePadAction(lp.padIndex, 'pause'))
+      ? this.localPlayers.some(
+          (lp) =>
+            (lp.inputType === 'gamepad' && inputSystem.consumePadAction(lp.padIndex, 'pause')) ||
+            (lp.inputType === 'phone' && lp.phonePeerId && phoneControllerHost.consumePause(lp.phonePeerId))
+        )
       : inputSystem.consumeAction('pause');
     if (anyPadPause && !this.ui.isChatOpen()) {
       if (this.ui.isOverlayOpen()) {
@@ -6341,7 +6436,11 @@ export class GameScene extends Phaser.Scene {
     }
 
     const anyPadMap = localCoopSession.active
-      ? this.localPlayers.some((lp) => lp.inputType === 'gamepad' && inputSystem.consumePadAction(lp.padIndex, 'map'))
+      ? this.localPlayers.some(
+          (lp) =>
+            (lp.inputType === 'gamepad' && inputSystem.consumePadAction(lp.padIndex, 'map')) ||
+            (lp.inputType === 'phone' && lp.phonePeerId && phoneControllerHost.consumeMap(lp.phonePeerId))
+        )
       : inputSystem.consumeAction('map');
     if (anyPadMap && !this.ui.isChatOpen()) {
       this.ui.toggleMap();
@@ -6373,6 +6472,18 @@ export class GameScene extends Phaser.Scene {
             }
             if (inputSystem.consumePadAction(lp.padIndex, 'secondary')) {
               this.handleSecondaryAction();
+            }
+          } else if (!this.ui.isOverlayOpen() && !this.ui.wasShopClosedRecently() && !this.playerState.downed && lp.inputType === 'phone' && lp.phonePeerId) {
+            const slotIdx = phoneControllerHost.consumeSelectSlot(lp.phonePeerId);
+            if (slotIdx !== null && slotIdx >= 0 && slotIdx < 3 && this.playerState.activeSlot !== slotIdx) {
+              this.playerState.activeSlot = slotIdx;
+              SoundSystem.playSwing();
+            }
+            if (phoneControllerHost.consumeDrop(lp.phonePeerId)) {
+              this.dropActiveItem();
+            }
+            if (phoneControllerHost.consumeInteract(lp.phonePeerId)) {
+              this.handleInteract();
             }
           }
           this.updateSinglePlayerTick(time, delta);
@@ -6686,6 +6797,20 @@ export class GameScene extends Phaser.Scene {
         wantDodge =
           Phaser.Input.Keyboard.JustDown(this.keys.space) ||
           Phaser.Input.Keyboard.JustDown(this.keys.shift);
+      } else if (this.activeLocalActor.inputType === 'phone' && this.activeLocalActor.phonePeerId) {
+        const peerId = this.activeLocalActor.phonePeerId;
+        const pm = phoneControllerHost.getMoveVector(peerId);
+        if (Math.abs(pm.x) > 0.05 || Math.abs(pm.y) > 0.05) {
+          dx = pm.x;
+          dy = pm.y;
+          if (!phoneControllerHost.isDpadActive(peerId)) {
+            this.playerState.aimAngle = Math.atan2(dy, dx);
+          }
+        }
+        if (!this.ui.isOverlayOpen() && (phoneControllerHost.consumeAttack(peerId) || phoneControllerHost.isDpadActive(peerId))) {
+          this.handlePrimaryAttack();
+        }
+        wantDodge = !this.ui.wasShopClosedRecently() && phoneControllerHost.consumeDodge(peerId);
       } else {
         const padIdx = this.activeLocalActor.padIndex;
         const padMove = inputSystem.getPadMoveVector(padIdx);
@@ -7301,7 +7426,9 @@ export class GameScene extends Phaser.Scene {
     const holdingShoot = this.activeLocalActor
       ? this.activeLocalActor.inputType === 'gamepad'
         ? inputSystem.isPadActionHeld(this.activeLocalActor.padIndex, 'attack')
-        : this.input.activePointer.leftButtonDown()
+        : this.activeLocalActor.inputType === 'phone'
+          ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
+          : this.input.activePointer.leftButtonDown()
       : isMobileMode()
         ? mobileInput.dpadActive
         : inputSystem.controlType === 'gamepad'
@@ -7326,7 +7453,11 @@ export class GameScene extends Phaser.Scene {
       ? mobileInput.dpadDirX !== 0 || mobileInput.dpadDirY !== 0
         ? mobileInput.dpadAngle
         : this.playerState.aimAngle
-      : this.getAimAngle();
+      : this.activeLocalActor?.inputType === 'phone' && this.activeLocalActor.phonePeerId
+        ? phoneControllerHost.hasDpadDir(this.activeLocalActor.phonePeerId)
+          ? phoneControllerHost.getDpadAngle(this.activeLocalActor.phonePeerId)
+          : this.playerState.aimAngle
+        : this.getAimAngle();
     this.playerState.aimAngle = angle;
 
     const startX = this.playerSprite.x;
@@ -7605,7 +7736,9 @@ export class GameScene extends Phaser.Scene {
     const holdingShoot = this.activeLocalActor
       ? this.activeLocalActor.inputType === 'gamepad'
         ? inputSystem.isPadActionHeld(this.activeLocalActor.padIndex, 'attack')
-        : this.input.activePointer.leftButtonDown()
+        : this.activeLocalActor.inputType === 'phone'
+          ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
+          : this.input.activePointer.leftButtonDown()
       : isMobileMode()
         ? mobileInput.dpadActive
         : inputSystem.controlType === 'gamepad'
@@ -7635,7 +7768,9 @@ export class GameScene extends Phaser.Scene {
     const holdingShoot = this.activeLocalActor
       ? this.activeLocalActor.inputType === 'gamepad'
         ? inputSystem.isPadActionHeld(this.activeLocalActor.padIndex, 'attack')
-        : this.input.activePointer.leftButtonDown()
+        : this.activeLocalActor.inputType === 'phone'
+          ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
+          : this.input.activePointer.leftButtonDown()
       : isMobileMode()
         ? mobileInput.dpadActive
         : inputSystem.controlType === 'gamepad'
@@ -7657,7 +7792,11 @@ export class GameScene extends Phaser.Scene {
       ? mobileInput.dpadDirX !== 0 || mobileInput.dpadDirY !== 0
         ? mobileInput.dpadAngle
         : this.playerState.aimAngle
-      : this.getAimAngle();
+      : this.activeLocalActor?.inputType === 'phone' && this.activeLocalActor.phonePeerId
+        ? phoneControllerHost.hasDpadDir(this.activeLocalActor.phonePeerId)
+          ? phoneControllerHost.getDpadAngle(this.activeLocalActor.phonePeerId)
+          : this.playerState.aimAngle
+        : this.getAimAngle();
     this.playerState.aimAngle = angle;
 
     const startX = this.playerSprite.x;
@@ -11320,6 +11459,10 @@ export class GameScene extends Phaser.Scene {
           if (this.keys.d.isDown || this.keys.right.isDown) mx += 1;
           if (this.keys.w.isDown || this.keys.up.isDown) my -= 1;
           if (this.keys.s.isDown || this.keys.down.isDown) my += 1;
+        } else if (lp.inputType === 'phone' && lp.phonePeerId) {
+          const pm = phoneControllerHost.getMoveVector(lp.phonePeerId);
+          if (Math.abs(pm.x) > 0.25) mx = Math.sign(pm.x);
+          if (Math.abs(pm.y) > 0.25) my = Math.sign(pm.y);
         } else {
           const pm = inputSystem.getPadMoveVector(lp.padIndex);
           if (Math.abs(pm.x) > 0.25) mx = Math.sign(pm.x);
@@ -12331,15 +12474,58 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private getPromptForActor(px: number, py: number, inventory: PlayerStateSnapshot['inventory']): string {
+  private reassignDisconnectedGamepads(): void {
+    const disconnected = this.localPlayers.filter(
+      (lp) => lp.inputType === 'gamepad' && !inputSystem.isPadConnected(lp.padIndex)
+    );
+    if (disconnected.length === 0) return;
+
+    const assigned = new Set<number>();
+    for (const lp of this.localPlayers) {
+      if (lp.inputType === 'gamepad' && inputSystem.isPadConnected(lp.padIndex)) {
+        assigned.add(lp.padIndex);
+      }
+    }
+
+    const unassigned = inputSystem.getConnectedPadIndices().filter((idx) => !assigned.has(idx));
+    if (unassigned.length === 0) return;
+
+    for (const lp of disconnected) {
+      const nextPad = unassigned.shift();
+      if (nextPad === undefined) break;
+      lp.padIndex = nextPad;
+      const cfg = localCoopSession.players[lp.slotIndex];
+      if (cfg && cfg.inputType === 'gamepad') {
+        cfg.padIndex = nextPad;
+      }
+    }
+  }
+
+  private getPromptForActor(
+    px: number,
+    py: number,
+    inventory: PlayerStateSnapshot['inventory'],
+    actorId?: string
+  ): string {
+    const resolvedActorId = actorId ?? this.playerState.id;
     if (this.specialObjs.merchant && Phaser.Math.Distance.Between(px, py, this.specialObjs.merchant.x, this.specialObjs.merchant.y) < 34) {
       return `[${getControlActionText('interact')}] Talk to Mimi`;
     }
-    if (this.specialObjs.shrine && !this.currentRoom.healingUsed && Phaser.Math.Distance.Between(px, py, this.specialObjs.shrine.x, this.specialObjs.shrine.y) < 32) {
-      return `[${getControlActionText('interact')}] Drink from Healing Shrine`;
+    if (this.specialObjs.shrine && Phaser.Math.Distance.Between(px, py, this.specialObjs.shrine.x, this.specialObjs.shrine.y) < 32) {
+      if (!this.hasActorUsedHealing(this.currentRoom, resolvedActorId)) {
+        return `[${getControlActionText('interact')}] Drink from Healing Shrine`;
+      }
+      if (localCoopSession.active) {
+        return '[PROHIBITED] Fountain already used';
+      }
     }
-    if (this.specialObjs.altar && !this.currentRoom.eventUsed && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
-      return '[E] Inspect Altar';
+    if (this.specialObjs.altar && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
+      if (!this.hasActorUsedEvent(this.currentRoom, resolvedActorId)) {
+        return '[E] Inspect Altar';
+      }
+      if (localCoopSession.active) {
+        return '[PROHIBITED] Altar already used';
+      }
     }
     if (
       this.specialObjs.portal &&
@@ -12415,7 +12601,7 @@ export class GameScene extends Phaser.Scene {
         : this.getPromptForActor(this.playerSprite.x, this.playerSprite.y, this.playerState.inventory);
     const localPrompts = isLocalCoop
       ? this.localPlayers.map((lp) =>
-          lp.state.downed ? '' : this.getPromptForActor(lp.sprite.x, lp.sprite.y, lp.state.inventory)
+          lp.state.downed ? '' : this.getPromptForActor(lp.sprite.x, lp.sprite.y, lp.state.inventory, lp.state.id)
         )
       : undefined;
     const localInputTypes = isLocalCoop ? this.localPlayers.map((lp) => lp.inputType) : undefined;
@@ -12432,6 +12618,40 @@ export class GameScene extends Phaser.Scene {
     const uiAllies = spectateTarget
       ? [this.playerState, ...Array.from(this.remotePlayers.values()).filter((p) => p.id !== spectateTarget.id)]
       : Array.from(this.remotePlayers.values());
+
+    if (isLocalCoop && phoneControllerHost.active) {
+      for (const lp of this.localPlayers) {
+        if (lp.inputType !== 'phone' || !lp.phonePeerId) continue;
+        const p = lp.state;
+        phoneControllerHost.sendHudState(lp.phonePeerId, {
+          inGame: true,
+          activeSlot: p.activeSlot,
+          hp: p.hp,
+          maxHp: p.maxHp,
+          shield: p.shield,
+          stamina: p.stamina,
+          maxStamina: p.maxStamina,
+          shards: p.shards,
+          statusEffects: p.statusEffects.slice(0, 4).map((eff) => ({
+            id: eff.id,
+            color: STATUS_EFFECTS[eff.id].color,
+            remainingMs: eff.remainingMs,
+          })),
+          inventory: p.inventory.map((item) =>
+            item
+              ? {
+                  name: item.name,
+                  description: item.description,
+                  uses: item.uses,
+                  maxUses: item.maxUses,
+                  iconKey: item.iconKey,
+                  rarity: item.rarity,
+                }
+              : null
+          ),
+        });
+      }
+    }
 
     this.ui.updateState({
       player: uiPlayer,

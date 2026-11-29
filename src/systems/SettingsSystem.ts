@@ -19,6 +19,7 @@ export interface GameSettings {
   speedrunCounter: boolean;
   hideUsernames: boolean;
   hideEnvironmentText: boolean;
+  smartphoneControllers: boolean;
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -34,6 +35,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   speedrunCounter: false,
   hideUsernames: false,
   hideEnvironmentText: false,
+  smartphoneControllers: false,
 };
 
 const PROFANITY_B64 =
@@ -110,6 +112,9 @@ class SettingsManager {
       }
       if (typeof parsed.hideEnvironmentText === 'boolean') {
         this.data.hideEnvironmentText = parsed.hideEnvironmentText;
+      }
+      if (typeof parsed.smartphoneControllers === 'boolean') {
+        this.data.smartphoneControllers = parsed.smartphoneControllers;
       }
     } catch {
       // ignore storage errors

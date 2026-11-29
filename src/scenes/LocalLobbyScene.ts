@@ -3,11 +3,14 @@ import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { ALL_SELECTABLE_AVATARS, PLAYER_PALETTES } from '../data/palettes';
 import { getSavedPetId } from '../data/pets';
-import { NavDir, VirtualButton } from '../mobile/MobileInput';
+import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { inputSystem, localCoopSession, LocalPlayerConfig } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
+import { phoneControllerHost } from '../systems/PhoneControllerSystem';
+import { settingsSystem } from '../systems/SettingsSystem';
 import { steamSystem } from '../systems/SteamSystem';
 import { getDailySeed } from '../utils/SeededGenerator';
+import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 import { AVATAR_STORAGE_KEY } from './SkinScene';
 
 interface SlotUI {
@@ -44,6 +47,7 @@ export class LocalLobbyScene extends Phaser.Scene {
   }
 
   create(data?: { playerName?: string }): void {
+    setupMenuViewport(this);
     this.slots = [null, null, null, null];
     this.slotUIs = [];
     this.usedPadIndices.clear();
@@ -63,7 +67,42 @@ export class LocalLobbyScene extends Phaser.Scene {
     localCoopSession.active = false;
     localCoopSession.players = [];
 
-    this.add.rectangle(180, 135, 360, 270, 0x0e0c21);
+    if (settingsSystem.current.smartphoneControllers) {
+      phoneControllerHost.onPhoneJoined = (peerId, name) => {
+        const emptyIdx = this.slots.findIndex((s) => s === null);
+        if (emptyIdx === -1) return null;
+        const pTag = `P${emptyIdx + 1}`;
+        const trimmed = (name || '').trim().slice(0, 12);
+        const displayName =
+          !trimmed || trimmed === 'Wanderer' || trimmed === 'Phone'
+            ? pTag
+            : `${trimmed} (${pTag})`;
+        this.slots[emptyIdx] = {
+          slotIndex: emptyIdx,
+          name: displayName,
+          paletteId: this.getDefaultPaletteForSlot(emptyIdx),
+          inputType: 'phone',
+          padIndex: -1,
+          phonePeerId: peerId,
+        };
+        SoundSystem.playPickup();
+        this.refreshUI();
+        return emptyIdx;
+      };
+      phoneControllerHost.onPhoneLeft = (peerId) => {
+        const idx = this.slots.findIndex((s) => s?.inputType === 'phone' && s.phonePeerId === peerId);
+        if (idx !== -1) {
+          this.slots[idx] = null;
+          SoundSystem.playHit();
+          this.refreshUI();
+        }
+      };
+      phoneControllerHost.start();
+    } else {
+      phoneControllerHost.stop();
+    }
+
+    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
 
     addPixelText(this, 180, 20, 'LOCAL CO-OP', 16, 0xf49ac1, 0.5, 0.5);
     addPixelText(
@@ -124,49 +163,51 @@ export class LocalLobbyScene extends Phaser.Scene {
     });
     this.startBtn.on('pointerout', () => this.refreshUI());
 
-    // Hidden P1 keyboard join via SPACE (intentionally not advertised in UI)
-    this.input.keyboard?.on('keydown-SPACE', () => {
-      if (this.slots[0] === null) {
-        this.slots[0] = {
-          slotIndex: 0,
-          name: 'P1',
-          paletteId: this.getDefaultPaletteForSlot(0),
-          inputType: 'keyboard',
-          padIndex: -1,
-        };
-        SoundSystem.playPickup();
-        this.refreshUI();
-      }
-    });
+    if (!isAndroidTvBuild()) {
+      // Hidden P1 keyboard join via SPACE (intentionally not advertised in UI)
+      this.input.keyboard?.on('keydown-SPACE', () => {
+        if (this.slots[0] === null) {
+          this.slots[0] = {
+            slotIndex: 0,
+            name: 'P1',
+            paletteId: this.getDefaultPaletteForSlot(0),
+            inputType: 'keyboard',
+            padIndex: -1,
+          };
+          SoundSystem.playPickup();
+          this.refreshUI();
+        }
+      });
 
-    this.input.keyboard?.on('keydown-LEFT', () => {
-      if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
-        this.cyclePlayerSkin(0, -1);
-      }
-    });
-    this.input.keyboard?.on('keydown-RIGHT', () => {
-      if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
-        this.cyclePlayerSkin(0, 1);
-      }
-    });
-    this.input.keyboard?.on('keydown-A', () => {
-      if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
-        this.cyclePlayerSkin(0, -1);
-      }
-    });
-    this.input.keyboard?.on('keydown-D', () => {
-      if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
-        this.cyclePlayerSkin(0, 1);
-      }
-    });
+      this.input.keyboard?.on('keydown-LEFT', () => {
+        if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
+          this.cyclePlayerSkin(0, -1);
+        }
+      });
+      this.input.keyboard?.on('keydown-RIGHT', () => {
+        if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
+          this.cyclePlayerSkin(0, 1);
+        }
+      });
+      this.input.keyboard?.on('keydown-A', () => {
+        if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
+          this.cyclePlayerSkin(0, -1);
+        }
+      });
+      this.input.keyboard?.on('keydown-D', () => {
+        if (this.focusArea === 'slots' && this.slots[0]?.inputType === 'keyboard') {
+          this.cyclePlayerSkin(0, 1);
+        }
+      });
 
-    this.input.keyboard?.on('keydown-ENTER', () => {
-      this.tryStartRun();
-    });
+      this.input.keyboard?.on('keydown-ENTER', () => {
+        this.tryStartRun();
+      });
 
-    this.input.keyboard?.on('keydown-ESC', () => {
-      this.goBack();
-    });
+      this.input.keyboard?.on('keydown-ESC', () => {
+        this.goBack();
+      });
+    }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleNav(dir));
     this.unsubBtn = inputSystem.onButton((btn) => this.handleButton(btn));
@@ -175,6 +216,8 @@ export class LocalLobbyScene extends Phaser.Scene {
       this.unsubNav?.();
       this.unsubBtn?.();
       this.unsubCtrl?.();
+      phoneControllerHost.onPhoneJoined = undefined;
+      phoneControllerHost.onPhoneLeft = undefined;
     });
 
     if (!this.dlcUnlocked) {
@@ -223,6 +266,7 @@ export class LocalLobbyScene extends Phaser.Scene {
 
   private goBack(): void {
     SoundSystem.playHit();
+    phoneControllerHost.stop();
     localCoopSession.active = false;
     localCoopSession.players = [];
     this.scene.start('MenuScene');
@@ -235,6 +279,7 @@ export class LocalLobbyScene extends Phaser.Scene {
       return;
     }
     SoundSystem.playUnlock();
+    phoneControllerHost.inGame = true;
     localCoopSession.active = true;
     localCoopSession.players = joined;
     net.startSolo(this.hostPlayerName, joined[0].paletteId, steamSystem.isAvatarDlcUnlocked() ? getSavedPetId() : null);
@@ -289,7 +334,8 @@ export class LocalLobbyScene extends Phaser.Scene {
         ui.sprite.setTexture(`player_${cfg.paletteId}`, 1).setAlpha(1);
         ui.prevBtn.setVisible(true).setAlpha(this.focusArea === 'slots' ? 1 : 0.3);
         ui.nextBtn.setVisible(true).setAlpha(this.focusArea === 'slots' ? 1 : 0.3);
-        ui.statusTxt.setText('JOINED!').setTint(0x66ffd9);
+        ui.titleTxt.setText(settingsSystem.current.hideUsernames ? `PLAYER ${i + 1}` : cfg.name);
+        ui.statusTxt.setText(cfg.inputType === 'phone' ? 'PHONE JOINED!' : 'JOINED!').setTint(0x66ffd9);
         const skinLabel = ALL_SELECTABLE_AVATARS.find((a) => a.id === cfg.paletteId)?.label ?? cfg.paletteId.toUpperCase();
         ui.subTxt.setText(skinLabel).setTint(0xffe066);
       } else {
@@ -298,31 +344,54 @@ export class LocalLobbyScene extends Phaser.Scene {
         ui.sprite.setTexture(`player_${defPal.id}`, 0).setAlpha(0.28);
         ui.prevBtn.setVisible(false);
         ui.nextBtn.setVisible(false);
+        ui.titleTxt.setText(`PLAYER ${i + 1}`);
         ui.statusTxt.setText('PRESS GAMEPAD').setTint(0x7e71b8);
         ui.subTxt.setText('BUTTON TO JOIN').setTint(0x7e71b8);
       }
     }
 
     const count = this.getJoinedPlayers().length;
-    const showFocus = inputSystem.controlType === 'gamepad';
+    const showFocus =
+      isMobileMode() ||
+      isAndroidTvBuild() ||
+      inputSystem.controlType === 'gamepad' ||
+      this.slots.some((s) => s?.inputType === 'phone');
     const backFocused = showFocus && this.focusArea === 'bottom' && this.bottomFocusIdx === 0;
     const startFocused = showFocus && this.focusArea === 'bottom' && this.bottomFocusIdx === 1;
 
     this.backBtn.setTexture(backFocused ? 'ui_btn_hover' : 'ui_btn');
     this.backTxt.setTint(backFocused ? 0xffe066 : 0xffffff);
 
+    const phoneCode = phoneControllerHost.active ? phoneControllerHost.roomCode : '';
+
     if (count >= 2) {
       this.statusHint
-        .setText(`${count} PLAYERS READY - PRESS START`)
+        .setText(
+          phoneCode
+            ? `${count} PLAYERS READY - PRESS START | CODE: ${phoneCode}`
+            : `${count} PLAYERS READY - PRESS START`
+        )
         .setTint(0x66ffd9);
       this.startBtn.setAlpha(1).setTexture(startFocused ? 'ui_btn_hover' : 'ui_btn');
       this.startTxt.setTint(startFocused ? 0xffe066 : 0xffffff);
     } else if (count === 1) {
-      this.statusHint.setText('NEED AT LEAST 2 PLAYERS TO START').setTint(0xffe066);
+      this.statusHint
+        .setText(
+          phoneCode
+            ? `ROOM CODE: ${phoneCode} (NEED 2+ PLAYERS)`
+            : 'NEED AT LEAST 2 PLAYERS TO START'
+        )
+        .setTint(0xffe066);
       this.startBtn.setAlpha(0.45).setTexture(startFocused ? 'ui_btn_hover' : 'ui_btn');
       this.startTxt.setTint(startFocused ? 0xffe066 : 0x9d8ce0);
     } else {
-      this.statusHint.setText('WAITING FOR PLAYERS (MIN 2)...').setTint(0x9d8ce0);
+      this.statusHint
+        .setText(
+          phoneCode
+            ? `ROOM CODE: ${phoneCode}`
+            : 'WAITING FOR PLAYERS (MIN 2)...'
+        )
+        .setTint(phoneCode ? 0x66ffd9 : 0x9d8ce0);
       this.startBtn.setAlpha(0.45).setTexture(startFocused ? 'ui_btn_hover' : 'ui_btn');
       this.startTxt.setTint(startFocused ? 0xffe066 : 0x9d8ce0);
     }
@@ -341,13 +410,29 @@ export class LocalLobbyScene extends Phaser.Scene {
       }
     }
 
-    // Allow joined gamepad players to cycle their skins with Left/Right only when slots are focused
+    // Allow joined gamepad / phone players to cycle their skins with Left/Right only when slots are focused
     for (let i = 0; i < 4; i++) {
       const cfg = this.slots[i];
-      if (!cfg || cfg.inputType !== 'gamepad') continue;
-      const dir = inputSystem.consumePadNavHorizontal(cfg.padIndex);
-      if (this.focusArea === 'slots' && dir !== 0) {
-        this.cyclePlayerSkin(i, dir);
+      if (!cfg) continue;
+      if (cfg.inputType === 'gamepad') {
+        const dir = inputSystem.consumePadNavHorizontal(cfg.padIndex);
+        if (this.focusArea === 'slots' && dir !== 0) {
+          this.cyclePlayerSkin(i, dir);
+        }
+      } else if (cfg.inputType === 'phone' && cfg.phonePeerId) {
+        const nav = phoneControllerHost.consumeNav(cfg.phonePeerId);
+        if (nav === 'up' || nav === 'down') {
+          this.handleNav(nav);
+        } else if (nav === 'left' || nav === 'right') {
+          if (this.focusArea === 'slots') {
+            this.cyclePlayerSkin(i, nav === 'left' ? -1 : 1);
+          } else {
+            this.handleNav(nav);
+          }
+        }
+        if (this.focusArea === 'bottom' && phoneControllerHost.consumeInteract(cfg.phonePeerId)) {
+          this.handleButton('e');
+        }
       }
     }
 

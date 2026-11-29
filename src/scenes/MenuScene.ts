@@ -9,11 +9,13 @@ import { VirtualKeyboard } from '../mobile/VirtualKeyboard';
 import { inputSystem, localCoopSession } from '../systems/InputSystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import { net } from '../systems/MultiplayerSystem';
+import { phoneControllerClient, phoneControllerHost } from '../systems/PhoneControllerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
 import {
   isDesktopBuild,
   isGooglePlayBuild,
   isIapBuild,
+  isSmartphoneControllerClientBuild,
   isSteamworksBuild,
   steamSystem,
 } from '../systems/SteamSystem';
@@ -70,6 +72,8 @@ export class MenuScene extends Phaser.Scene {
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('menu');
     net.disconnect();
+    phoneControllerHost.stop();
+    phoneControllerClient.disconnect();
     localCoopSession.active = false;
     localCoopSession.players = [];
     this.fireflies = [];
@@ -254,7 +258,7 @@ export class MenuScene extends Phaser.Scene {
       });
     }
 
-    const showLocalCoop = isDesktopBuild();
+    const showLocalCoop = isDesktopBuild() || isAndroidTvBuild();
     const showLeaderboard = isSteamworksBuild() || isGooglePlayBuild();
     const btnStep = showLeaderboard ? 21 : showLocalCoop ? 22 : 26;
     let btnY = showLeaderboard ? 80 : showLocalCoop ? 84 : 92;
@@ -326,7 +330,8 @@ export class MenuScene extends Phaser.Scene {
       this.scene.start('SettingsScene');
     });
 
-    this.add.rectangle(180, 248, menuW, 28, 0x0b0917, 0.72);
+    const showHints = settingsSystem.current.showControlHints;
+    this.add.rectangle(180, 248, menuW, 28, 0x0b0917, 0.72).setVisible(showHints);
     this.bottomHintTxt = addPixelText(
       this,
       180,
@@ -337,7 +342,7 @@ export class MenuScene extends Phaser.Scene {
       0.5,
       0.5,
       336
-    );
+    ).setVisible(showHints);
 
     addPixelText(this, isAndroidTvBuild() ? 414 : 354, 265, `v${version}`, 8, 0x6c5bb3, 1, 1);
 
@@ -436,7 +441,7 @@ export class MenuScene extends Phaser.Scene {
           }
         } else if (this.activeField === 'code') {
           const ch = typed.toUpperCase();
-          if (this.joinCode.length < 4 && /^[A-Z0-9]$/.test(ch)) {
+          if (this.joinCode.length < 6 && /^[A-Z0-9]$/.test(ch)) {
             this.joinCode += ch;
             this.refreshTextboxes();
           }
@@ -452,7 +457,7 @@ export class MenuScene extends Phaser.Scene {
       if (this.activeField === 'code') {
         const cleaned = text.toUpperCase().replace(/[^A-Z0-9]/g, '');
         if (cleaned.length > 0) {
-          this.joinCode = (this.joinCode + cleaned).slice(0, 4);
+          this.joinCode = (this.joinCode + cleaned).slice(0, 6);
           this.refreshTextboxes();
         }
       } else if (this.activeField === 'name') {
@@ -477,8 +482,8 @@ export class MenuScene extends Phaser.Scene {
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(210, 114);
     const title = addPixelText(this, 180, 96, 'ENTER INVITE CODE', 8, 0xf49ac1, 0.5, 0.5);
 
-    this.codeBoxBg = this.add.rectangle(180, 126, 120, 22, 0x100d24).setStrokeStyle(1, 0xffe066);
-    this.codeText = addPixelText(this, 180, 126, '', 16, 0xffe066, 0.5, 0.5);
+    this.codeBoxBg = this.add.rectangle(180, 126, 136, 22, 0x100d24).setStrokeStyle(1, 0xffe066);
+    this.codeText = addPixelText(this, 180, 126, '', 8, 0xffe066, 0.5, 0.5);
 
     this.joinBtnBg = this.add.image(132, 164, 'ui_btn').setDisplaySize(82, 20);
     this.joinBtnTxt = addPixelText(this, 132, 164, 'JOIN', 8, 0xffffff, 0.5, 0.5);
@@ -519,7 +524,8 @@ export class MenuScene extends Phaser.Scene {
 
   private openJoinModal(): void {
     this.joinCode = '';
-    this.activeField = isMobileMode() || inputSystem.controlType === 'gamepad' ? 'none' : 'code';
+    this.activeField =
+      isMobileMode() || isAndroidTvBuild() || inputSystem.controlType === 'gamepad' ? 'none' : 'code';
     this.modalFocusIndex = 0;
     this.joinModal.setVisible(true);
     this.refreshTextboxes();
@@ -535,7 +541,19 @@ export class MenuScene extends Phaser.Scene {
 
   private submitJoinCode(): void {
     const code = this.joinCode.trim().toUpperCase();
-    if (code.length < 4) {
+    if (/^\d{6}$/.test(code)) {
+      if (!isSmartphoneControllerClientBuild()) {
+        SoundSystem.playHit();
+        return;
+      }
+      SoundSystem.playPickup();
+      this.scene.start('PhoneControllerScene', {
+        code,
+        playerName: this.playerName.trim() || 'Phone',
+      });
+      return;
+    }
+    if (code.length !== 4) {
       SoundSystem.playHit();
       return;
     }
@@ -713,7 +731,7 @@ export class MenuScene extends Phaser.Scene {
         this.virtualKeyboard?.open({
           title: 'ENTER INVITE CODE',
           initialValue: this.joinCode,
-          maxLength: 4,
+          maxLength: 6,
           uppercaseOnly: true,
           allowSymbols: false,
           onChange: (val) => {
@@ -723,7 +741,7 @@ export class MenuScene extends Phaser.Scene {
           onEnter: (val) => {
             this.joinCode = val.trim().toUpperCase();
             this.refreshTextboxes();
-            if (this.joinCode.length >= 4) {
+            if (this.joinCode.length === 4 || /^\d{6}$/.test(this.joinCode)) {
               this.submitJoinCode();
             } else {
               this.modalFocusIndex = 1;

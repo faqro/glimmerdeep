@@ -8,7 +8,7 @@ import { getGamepadButtonTexture } from '../systems/ControlHints';
 import { GameAction, GamepadBrand, GamepadButtonId, inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
-import { isIapBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import { isDesktopBuild, isIapBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
 import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 type SettingsTab = 'game' | 'audio' | 'gamepad' | 'keyboard';
@@ -696,6 +696,20 @@ export class SettingsScene extends Phaser.Scene {
           net.setSignalingBackend(net.signalingBackend === 'nostr' ? 'mqtt' : 'nostr');
         },
       },
+      ...(isDesktopBuild() || isAndroidTvBuild()
+        ? [
+            {
+              label: 'SMARTPHONE CONTROLLERS',
+              getValue: () => (settingsSystem.current.smartphoneControllers ? 'ON' : 'OFF'),
+              onChange: () => {
+                SoundSystem.playSwing();
+                settingsSystem.update({
+                  smartphoneControllers: !settingsSystem.current.smartphoneControllers,
+                });
+              },
+            } satisfies SettingOptionRow,
+          ]
+        : []),
       {
         label: 'REPLAY TUTORIAL',
         getValue: () => 'START >',

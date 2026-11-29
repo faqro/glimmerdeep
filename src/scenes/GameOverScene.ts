@@ -4,6 +4,7 @@ import { SoundSystem } from '../audio/SoundSystem';
 import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
+import { phoneControllerHost } from '../systems/PhoneControllerSystem';
 import { getMenuViewportWidth, setupMenuViewport } from '../utils/TvLayout';
 
 export interface GameOverData {
@@ -23,6 +24,10 @@ export class GameOverScene extends Phaser.Scene {
 
   create(data: GameOverData): void {
     setupMenuViewport(this);
+    if (phoneControllerHost.active) {
+      phoneControllerHost.uiForwarding = true;
+      phoneControllerHost.uiForwardPause = true;
+    }
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('menu');
     net.onLobbyUpdate = undefined;
@@ -71,7 +76,7 @@ export class GameOverScene extends Phaser.Scene {
         this.scene.start('MenuScene');
       };
 
-      if (isMobileMode() || inputSystem.controlType === 'gamepad') {
+      if (isMobileMode() || inputSystem.controlType === 'gamepad' || phoneControllerHost.active) {
         btn.setTexture('ui_btn_hover');
         btnTxt.setTint(0xffe066);
       }
@@ -85,6 +90,8 @@ export class GameOverScene extends Phaser.Scene {
         if (b === 'e' || b === 'space' || b === 'esc') goMenu();
       });
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        phoneControllerHost.uiForwarding = false;
+        phoneControllerHost.uiForwardPause = false;
         this.unsubBtn?.();
       });
       return;

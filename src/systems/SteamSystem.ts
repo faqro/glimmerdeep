@@ -87,6 +87,17 @@ export function isVegaOsBuild(): boolean {
   return import.meta.env.VITE_VEGA_OS === 'true';
 }
 
+export function isSmartphoneControllerClientBuild(): boolean {
+  if (isSteamworksBuild() || isVegaOsBuild()) return false;
+  if (import.meta.env.VITE_DESKTOP === 'true') return false;
+  if (import.meta.env.VITE_ANDROID_TV === 'true') return false;
+  if (typeof window !== 'undefined') {
+    if (window.glimmerdeepDesktop?.isDesktop) return false;
+    if (new URLSearchParams(window.location.search).get('tv') === 'true') return false;
+  }
+  return true;
+}
+
 export function isIapBuild(): boolean {
   return isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild();
 }

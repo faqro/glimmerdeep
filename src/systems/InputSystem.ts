@@ -144,8 +144,9 @@ export interface LocalPlayerConfig {
   slotIndex: number;
   name: string;
   paletteId: string;
-  inputType: 'gamepad' | 'keyboard';
+  inputType: 'gamepad' | 'keyboard' | 'phone';
   padIndex: number;
+  phonePeerId?: string;
 }
 
 export const localCoopSession: {
@@ -316,6 +317,16 @@ class InputSystem {
     }
   }
 
+  public emitExternalNav(dir: NavDir): void {
+    this.setControlType('touch');
+    this.emitNav(dir);
+  }
+
+  public emitExternalButton(btn: VirtualButton): void {
+    this.setControlType('touch');
+    this.emitButton(btn);
+  }
+
   private setupGlobalListeners(): void {
     if (typeof window === 'undefined' || this.started) return;
     this.started = true;
@@ -337,7 +348,7 @@ class InputSystem {
         } else if (ev.key === 'ArrowRight') {
           ev.preventDefault();
           this.emitNav('right');
-        } else if (ev.key === 'Enter' || ev.key === 'NumpadEnter' || ev.key === 'Select') {
+        } else if (ev.key === 'Enter' || ev.key === 'NumpadEnter' || ev.key === 'Select' || ev.key === 'Accept' || ev.key === ' ') {
           ev.preventDefault();
           this.emitButton('e');
         } else if (ev.key === 'Escape' || ev.key === 'GoBack' || ev.key === 'BrowserBack') {
@@ -374,7 +385,10 @@ class InputSystem {
       this.setControlType('gamepad');
     });
 
-    window.addEventListener('gamepaddisconnected', () => {
+    window.addEventListener('gamepaddisconnected', (ev) => {
+      if (ev.gamepad) {
+        this.padStates.delete(ev.gamepad.index);
+      }
       const pads = navigator.getGamepads?.() ?? [];
       const active = Array.from(pads).find((p) => p && p.connected);
       this._gamepadConnected = !!active;
@@ -609,6 +623,14 @@ class InputSystem {
   }
 
   // --- Multi-Gamepad Helpers for Local Co-op ---
+
+  public isPadConnected(padIndex: number): boolean {
+    return this.padStates.has(padIndex);
+  }
+
+  public getConnectedPadIndices(): number[] {
+    return Array.from(this.padStates.keys());
+  }
 
   public consumeAnyPadJoin(excludePadIndices: Set<number>): number | null {
     for (const [pIdx, state] of this.padStates) {

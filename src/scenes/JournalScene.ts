@@ -61,7 +61,7 @@ export class JournalScene extends Phaser.Scene {
     this.page = 0;
     this.selectedIndex = 0;
     this.tabButtons = [];
-    this.mobileArea = 'tabs';
+    this.mobileArea = 'grid';
     this.mobileTabIdx = 0;
     this.mobileNavIdx = 0;
 
@@ -79,11 +79,9 @@ export class JournalScene extends Phaser.Scene {
     for (const c of cats) {
       const bg = this.add.image(c.x, 38, 'ui_btn').setDisplaySize(104, 18);
       const txt = addPixelText(this, c.x, 38, c.label, 8, 0xffffff, 0.5, 0.5);
-      if (!isMobileMode()) {
-        bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
-          this.selectCategory(c.cat);
-        });
-      }
+      bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+        this.selectCategory(c.cat);
+      });
       this.tabButtons.push({ cat: c.cat, bg, txt });
     }
 
@@ -132,15 +130,32 @@ export class JournalScene extends Phaser.Scene {
       this.nextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onNext);
       this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
 
-      this.input.keyboard?.on('keydown-ESC', onBack);
-      this.input.keyboard?.on('keydown-LEFT', onPrev);
-      this.input.keyboard?.on('keydown-RIGHT', onNext);
+      if (!isAndroidTvBuild()) {
+        this.input.keyboard?.on('keydown-ESC', onBack);
+        this.input.keyboard?.on('keydown-LEFT', onPrev);
+        this.input.keyboard?.on('keydown-RIGHT', onNext);
+        this.input.keyboard?.on('keydown-TAB', (ev: KeyboardEvent) => {
+          ev.preventDefault();
+          this.mobileTabIdx = (this.mobileTabIdx + 1) % this.tabButtons.length;
+          this.selectCategory(this.tabButtons[this.mobileTabIdx].cat);
+        });
+      }
     }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleMobileNav(dir));
     this.unsubBtn = inputSystem.onButton((btn) => {
       if (btn === 'esc') {
         onBack();
+        return;
+      }
+      if (btn === 'prevSlot') {
+        this.mobileTabIdx = (this.mobileTabIdx + this.tabButtons.length - 1) % this.tabButtons.length;
+        this.selectCategory(this.tabButtons[this.mobileTabIdx].cat);
+        return;
+      }
+      if (btn === 'nextSlot') {
+        this.mobileTabIdx = (this.mobileTabIdx + 1) % this.tabButtons.length;
+        this.selectCategory(this.tabButtons[this.mobileTabIdx].cat);
         return;
       }
       if (btn !== 'e' && btn !== 'space') return;
@@ -164,6 +179,8 @@ export class JournalScene extends Phaser.Scene {
     if (this.category === cat) return;
     SoundSystem.playPickup();
     this.category = cat;
+    const foundIdx = this.tabButtons.findIndex((tb) => tb.cat === cat);
+    if (foundIdx >= 0) this.mobileTabIdx = foundIdx;
     this.page = 0;
     this.selectedIndex = 0;
     this.loadCategory();
@@ -359,14 +376,14 @@ export class JournalScene extends Phaser.Scene {
   }
 
   private refreshTabsAndFocus(): void {
-    const showFocus = isMobileMode() || isAndroidTvBuild() || inputSystem.controlType === 'gamepad';
     this.tabButtons.forEach((tb, idx) => {
-      const active = tb.cat === this.category;
-      const mobileFocused = showFocus && this.mobileArea === 'tabs' && this.mobileTabIdx === idx;
-      tb.bg.setTexture(active || mobileFocused ? 'ui_btn_hover' : 'ui_btn');
-      tb.txt.setTint(mobileFocused ? 0xffe066 : active ? 0x66ffd9 : 0xffffff);
+      const selected = tb.cat === this.category;
+      const focused = this.mobileArea === 'tabs' && idx === this.mobileTabIdx;
+      tb.bg.setTexture(selected || focused ? 'ui_btn_hover' : 'ui_btn');
+      tb.txt.setTint(focused ? 0xffe066 : selected ? 0xf49ac1 : 0xffffff);
     });
 
+    const showFocus = isMobileMode() || isAndroidTvBuild() || inputSystem.controlType === 'gamepad';
     if (showFocus) {
       this.prevBtn.setTexture(this.mobileArea === 'nav' && this.mobileNavIdx === 0 ? 'ui_btn_hover' : 'ui_btn');
       this.prevTxt.setTint(this.mobileArea === 'nav' && this.mobileNavIdx === 0 ? 0xffe066 : 0xffffff);
@@ -383,9 +400,15 @@ export class JournalScene extends Phaser.Scene {
     const pageCount = Math.min(ITEMS_PER_PAGE, Math.max(0, this.currentEntries.length - start));
 
     if (this.mobileArea === 'tabs') {
-      if (dir === 'left') this.mobileTabIdx = (this.mobileTabIdx + 2) % 3;
-      else if (dir === 'right') this.mobileTabIdx = (this.mobileTabIdx + 1) % 3;
-      else if (dir === 'down') {
+      if (dir === 'left') {
+        this.mobileTabIdx = (this.mobileTabIdx + this.tabButtons.length - 1) % this.tabButtons.length;
+        this.selectCategory(this.tabButtons[this.mobileTabIdx].cat);
+        return;
+      } else if (dir === 'right') {
+        this.mobileTabIdx = (this.mobileTabIdx + 1) % this.tabButtons.length;
+        this.selectCategory(this.tabButtons[this.mobileTabIdx].cat);
+        return;
+      } else if (dir === 'down') {
         this.mobileArea = pageCount > 0 ? 'grid' : 'nav';
       } else if (dir === 'up') {
         this.mobileArea = 'nav';

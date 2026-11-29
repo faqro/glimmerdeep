@@ -271,7 +271,9 @@ export interface RoomData {
   loot: LootSpawnState[];
   shopStock?: ShopStockItem[];
   healingUsed?: boolean;
+  healingUsedBy?: string[];
   eventUsed?: boolean;
+  eventUsedBy?: string[];
   eventKind?: 'fairy_circle' | 'wishing_well' | 'cursed_altar' | 'lore_stone';
   puzzleKind?: PuzzleKind;
   puzzleSolved?: boolean;

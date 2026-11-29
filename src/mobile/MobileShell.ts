@@ -1,4 +1,12 @@
+import { registerPlugin } from '@capacitor/core';
 import { initMobileControls } from './MobileControls';
+
+interface OrientationPlugin {
+  setLandscape(): Promise<void>;
+  setPortrait(): Promise<void>;
+}
+
+const orientationPlugin = registerPlugin<OrientationPlugin>('Orientation');
 
 const MOBILE_STYLE_ID = 'glimmerdeep-mobile-style';
 
@@ -490,6 +498,113 @@ const MOBILE_CSS = `
     border-color: #ffe066;
     color: #ffe066;
   }
+
+  /* Landscape Smartphone Controller mode */
+  #mobile-shell.mc-controller-landscape,
+  #phone-controller-overlay {
+    position: fixed;
+    inset: 0;
+    width: 100vw !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    border: none !important;
+    z-index: 5000;
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(180deg, #120f29 0%, #0b0917 100%);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  #mobile-shell.mc-controller-landscape #game-container {
+    display: none !important;
+  }
+
+  #mobile-shell.mc-controller-landscape #mobile-controls,
+  #phone-controller-overlay #mobile-controls {
+    flex: 1 1 100%;
+    height: 100%;
+    padding: 8px 14px;
+    display: grid;
+    grid-template-columns: auto minmax(170px, 1fr) auto;
+    grid-template-rows: 1fr;
+    align-items: center;
+    gap: 12px;
+  }
+
+  #mobile-shell.mc-controller-landscape .mc-columns,
+  #phone-controller-overlay .mc-columns {
+    display: contents;
+  }
+
+  #mobile-shell.mc-controller-landscape .mc-col-left,
+  #phone-controller-overlay .mc-col-left {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  #mobile-shell.mc-controller-landscape .mc-col-right,
+  #phone-controller-overlay .mc-col-right {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  #mobile-shell.mc-controller-landscape .mc-stick-base,
+  #phone-controller-overlay .mc-stick-base {
+    width: min(44dvh, 145px);
+    height: min(44dvh, 145px);
+  }
+
+  #mobile-shell.mc-controller-landscape .mc-dpad,
+  #phone-controller-overlay .mc-dpad {
+    width: min(44dvh, 145px);
+    height: min(44dvh, 145px);
+  }
+
+  #mobile-shell.mc-controller-landscape .mc-bottom-hud,
+  #phone-controller-overlay .mc-bottom-hud {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    max-width: 340px;
+    justify-self: center;
+    align-self: center;
+    margin: 0;
+  }
+
+  .mc-ctrl-banner {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 12px;
+    background: #141029;
+    border-bottom: 2px solid #4a3b7d;
+    font-size: 11px;
+    color: #66ffd9;
+    flex-shrink: 0;
+  }
+
+  .mc-ctrl-exit {
+    background: #241c47;
+    color: #f49ac1;
+    border: 1.5px solid #6c5bb3;
+    font-family: monospace;
+    font-size: 10px;
+    font-weight: bold;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+
+  .mc-ctrl-exit:active {
+    background: #6c5bb3;
+    border-color: #ffe066;
+    color: #ffe066;
+  }
 `;
 
 export function mountMobileShell(): void {
@@ -526,5 +641,87 @@ export function mountMobileShell(): void {
 
   if (!controlsRoot.hasChildNodes()) {
     initMobileControls(controlsRoot);
+  }
+}
+
+export function setControllerBannerStatus(text: string, color = '#66ffd9'): void {
+  const el = document.getElementById('mc-ctrl-status');
+  if (el) {
+    el.textContent = text;
+    el.style.color = color;
+  }
+}
+
+export function enterControllerLandscapeMode(onExit: () => void): void {
+  if (!document.getElementById(MOBILE_STYLE_ID)) {
+    const style = document.createElement('style');
+    style.id = MOBILE_STYLE_ID;
+    style.textContent = MOBILE_CSS;
+    document.head.appendChild(style);
+  }
+
+  const existingShell = document.getElementById('mobile-shell');
+  let hostContainer: HTMLElement;
+
+  if (existingShell) {
+    existingShell.classList.add('mc-controller-landscape');
+    hostContainer = existingShell;
+  } else {
+    let overlay = document.getElementById('phone-controller-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'phone-controller-overlay';
+      const controlsRoot = document.createElement('div');
+      controlsRoot.id = 'mobile-controls';
+      overlay.appendChild(controlsRoot);
+      document.body.appendChild(overlay);
+      initMobileControls(controlsRoot);
+    }
+    hostContainer = overlay;
+  }
+
+  let banner = document.getElementById('mc-ctrl-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'mc-ctrl-banner';
+    banner.className = 'mc-ctrl-banner';
+    banner.innerHTML = `
+      <span id="mc-ctrl-status">CONNECTING...</span>
+      <button type="button" class="mc-ctrl-exit" id="mc-ctrl-exit">EXIT</button>
+    `;
+    hostContainer.insertBefore(banner, hostContainer.firstChild);
+  }
+  const exitBtn = document.getElementById('mc-ctrl-exit');
+  if (exitBtn) {
+    exitBtn.onclick = () => onExit();
+  }
+
+  void orientationPlugin.setLandscape().catch(() => {});
+  try {
+    const ori = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+    void ori?.lock?.('landscape')?.catch(() => {});
+  } catch {
+    // ignore unsupported orientation lock
+  }
+}
+
+export function exitControllerLandscapeMode(): void {
+  const banner = document.getElementById('mc-ctrl-banner');
+  banner?.remove();
+
+  const existingShell = document.getElementById('mobile-shell');
+  if (existingShell) {
+    existingShell.classList.remove('mc-controller-landscape');
+  }
+
+  const overlay = document.getElementById('phone-controller-overlay');
+  overlay?.remove();
+
+  void orientationPlugin.setPortrait().catch(() => {});
+  try {
+    const ori = screen.orientation as unknown as { unlock?: () => void };
+    ori?.unlock?.();
+  } catch {
+    // ignore
   }
 }

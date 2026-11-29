@@ -24,7 +24,7 @@ export interface UIStatePayload {
   bossInfo: { name: string; hp: number; maxHp: number; accent: number } | null;
   promptText: string;
   localPrompts?: string[];
-  localInputTypes?: Array<'keyboard' | 'gamepad'>;
+  localInputTypes?: Array<'keyboard' | 'gamepad' | 'phone'>;
   runElapsedMs?: number;
   spectating?: { targetName: string; count: number } | null;
 }
@@ -173,8 +173,8 @@ export class UIScene extends Phaser.Scene {
     const rbHint = this.add.image(16, 132, 'pad_rb').setScale(0.85).setVisible(false);
     this.slotBumperHints.push(lbHint, rbHint);
 
-    this.selectedLabel = addPixelText(this, 38, 138, '', 8, 0xffffff, 0.5, 0, 68);
-    this.selectedDescLabel = addPixelText(this, 38, 160, '', 8, 0xb8a1ff, 0.5, 0, 68);
+    this.selectedLabel = addPixelText(this, 38, 138, '', 6, 0xffffff, 0.5, 0, 68);
+    this.selectedDescLabel = addPixelText(this, 38, 160, '', 5, 0xb8a1ff, 0.5, 0, 68);
 
     // Compact live control hints in bottom-left margin
     this.hintRows = [];
@@ -909,7 +909,8 @@ export class UIScene extends Phaser.Scene {
   }
 
   private refreshPauseFocus(): void {
-    const showFocus = isMobileMode() || inputSystem.controlType === 'gamepad';
+    const showFocus =
+      isMobileMode() || inputSystem.controlType === 'gamepad' || inputSystem.controlType === 'touch';
     this.pauseButtons.forEach((b, idx) => {
       const focused = showFocus && idx === this.pauseFocusIndex;
       b.bg.setTexture(focused ? 'ui_btn_hover' : 'ui_btn');
@@ -919,7 +920,8 @@ export class UIScene extends Phaser.Scene {
 
   private refreshShopFocus(): void {
     if (!this.shopFocusRing || !this.shopCloseTxt) return;
-    const showFocus = isMobileMode() || inputSystem.controlType === 'gamepad';
+    const showFocus =
+      isMobileMode() || inputSystem.controlType === 'gamepad' || inputSystem.controlType === 'touch';
     if (!showFocus) {
       this.shopFocusRing.setVisible(false);
       this.shopCloseTxt.setTint(0xf49ac1);
@@ -1103,7 +1105,7 @@ export class UIScene extends Phaser.Scene {
       this.spectateBar.setVisible(false);
     }
 
-    if (!isLocalCoop && payload.promptText && !payload.spectating) {
+    if (!isLocalCoop && payload.promptText && !payload.spectating && settingsSystem.current.showControlHints) {
       let label = payload.promptText;
       let action: GameAction | null = null;
       if (label.startsWith('[E] ')) {
@@ -1331,7 +1333,7 @@ export class UIScene extends Phaser.Scene {
   private updateLocalCornerHUDs(
     players: PlayerStateSnapshot[],
     localPrompts?: string[],
-    localInputTypes?: Array<'keyboard' | 'gamepad'>
+    localInputTypes?: Array<'keyboard' | 'gamepad' | 'phone'>
   ): void {
     const tagColors = [0x66ffd9, 0xffe066, 0xf49ac1, 0x6ef3ff];
     for (let idx = 0; idx < 4; idx++) {
@@ -1342,8 +1344,9 @@ export class UIScene extends Phaser.Scene {
         continue;
       }
       ch.container.setVisible(true);
+      const baseName = settingsSystem.current.hideUsernames ? `P${idx + 1}` : lp.name || `P${idx + 1}`;
       ch.nameTxt
-        .setText(lp.downed ? `P${idx + 1} DOWN` : `P${idx + 1}`)
+        .setText(lp.downed ? `${baseName} DOWN` : baseName)
         .setTint(lp.downed ? 0xff5d8f : tagColors[idx]);
       ch.shardTxt.setText(`${lp.shards}`);
 
@@ -1352,23 +1355,32 @@ export class UIScene extends Phaser.Scene {
       const displayItemName = rawItemName.length > 20 ? `${rawItemName.slice(0, 19)}.` : rawItemName;
       ch.itemTxt.setText(displayItemName);
 
-      const rawPrompt = !lp.downed ? localPrompts?.[idx] ?? '' : '';
+      const rawPrompt =
+        !lp.downed && settingsSystem.current.showControlHints ? localPrompts?.[idx] ?? '' : '';
       if (rawPrompt) {
+        const isProhibited = rawPrompt.startsWith('[PROHIBITED] ');
         let label = rawPrompt;
-        const bracketEnd = label.indexOf('] ');
-        if (label.startsWith('[') && bracketEnd !== -1) {
-          label = label.slice(bracketEnd + 2);
+        if (isProhibited) {
+          label = rawPrompt.slice('[PROHIBITED] '.length);
+        } else {
+          const bracketEnd = label.indexOf('] ');
+          if (label.startsWith('[') && bracketEnd !== -1) {
+            label = label.slice(bracketEnd + 2);
+          }
         }
         if (label.length > 24) {
           label = `${label.slice(0, 23)}.`;
         }
         const inputType = localInputTypes?.[idx] ?? 'gamepad';
-        const iconKey =
-          inputType === 'keyboard'
+        const iconKey = isProhibited
+          ? 'icon_prohibited'
+          : inputType === 'keyboard'
             ? 'key_e'
-            : getGamepadButtonTexture(inputSystem.getButtonForAction('interact'));
+            : inputType === 'phone'
+              ? 'touch_interact'
+              : getGamepadButtonTexture(inputSystem.getButtonForAction('interact'));
         ch.promptIcon.setTexture(iconKey).setVisible(true);
-        ch.promptTxt.setText(label).setVisible(true);
+        ch.promptTxt.setText(label).setTint(isProhibited ? 0xff5d8f : 0xffe066).setVisible(true);
         const iconW = ch.promptIcon.displayWidth;
         const gap = 2;
         const totalW = iconW + gap + ch.promptTxt.width;

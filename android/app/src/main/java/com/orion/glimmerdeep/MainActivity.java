@@ -23,6 +23,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception ignored) {
             }
         }
+        registerPlugin(OrientationPlugin.class);
         super.onCreate(savedInstanceState);
     }
 

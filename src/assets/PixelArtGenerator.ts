@@ -683,6 +683,23 @@ export class PixelArtGenerator {
       tex.refresh();
     };
     makeTouchIcon(
+      'icon_prohibited',
+      [
+        '..ooooooo..',
+        '.oRRRRRRRo.',
+        'oRRBBBBBRRo',
+        'oRRRBBBBRRo',
+        'oRBRRBBBRRo',
+        'oRBBRRBBRRo',
+        'oRBBBRRBRRo',
+        'oRBBBBRRRRo',
+        'oRRBBBBBRRo',
+        '.oRRRRRRRo.',
+        '..ooooooo..',
+      ],
+      { o: '#0b0917', B: '#1a1026', R: '#ff3b5c' }
+    );
+    makeTouchIcon(
       'touch_interact',
       [
         '..ooooooo..',
