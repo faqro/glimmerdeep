@@ -134,7 +134,7 @@ export function getControlActionText(action: GameAction): string {
   if (type === 'touch') {
     switch (action) {
       case 'interact':
-        return 'BTN';
+        return 'TAP';
       case 'dodge':
         return 'DASH';
       case 'map':

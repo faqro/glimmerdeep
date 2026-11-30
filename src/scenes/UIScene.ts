@@ -128,6 +128,7 @@ export class UIScene extends Phaser.Scene {
   private chatTyping = false;
   private chatDraft = '';
   private chatBlink = true;
+  private chatHistory: string[] = [];
   private chatMessages: Array<{
     container: Phaser.GameObjects.Container;
     height: number;
@@ -294,7 +295,7 @@ export class UIScene extends Phaser.Scene {
       this.unsubCtrl?.();
       this.virtualKeyboard?.destroy();
       if (isMobileMode()) {
-        mobileInput.setHudState({ inGame: false, activeSlot: 0, inventory: [null, null, null] });
+        mobileInput.setHudState({ inGame: false, chatAvailable: false, activeSlot: 0, inventory: [null, null, null] });
       }
     });
 
@@ -364,6 +365,7 @@ export class UIScene extends Phaser.Scene {
 
   private buildChatUI(): void {
     this.chatMessages = [];
+    this.chatHistory = [];
     this.chatTyping = false;
     this.chatDraft = '';
     this.virtualKeyboard = new VirtualKeyboard(this);
@@ -452,6 +454,7 @@ export class UIScene extends Phaser.Scene {
       maxLength: 42,
       uppercaseOnly: false,
       allowSymbols: true,
+      logLines: isMobileMode() ? this.chatHistory : undefined,
       onEnter: (val) => {
         this.submitChatMessage(val);
       },
@@ -472,6 +475,9 @@ export class UIScene extends Phaser.Scene {
     const container = this.add.container(0, 0).setDepth(80);
     const filtered = settingsSystem.current.filterMessages ? filterProfanity(text) : text;
     const display = `${sender.slice(0, 10)}: ${filtered}`;
+    this.chatHistory.push(display);
+    if (this.chatHistory.length > 30) this.chatHistory.shift();
+    if (this.virtualKeyboard?.visible) this.virtualKeyboard.setLog(this.chatHistory);
     const txt = addPixelText(this, 354, 0, display, 6, 0xffffff, 1, 0.5, 148);
     const h = Math.max(8, txt.height + 2);
     container.add([txt]);
@@ -1216,6 +1222,7 @@ export class UIScene extends Phaser.Scene {
       }
       mobileInput.setHudState({
         inGame: true,
+        chatAvailable: net.mode !== 'solo' && !localCoopSession.active && settingsSystem.current.chatMessages,
         activeSlot: p.activeSlot,
         hp: p.hp,
         maxHp: p.maxHp,

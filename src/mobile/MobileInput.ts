@@ -1,5 +1,5 @@
 export type NavDir = 'up' | 'down' | 'left' | 'right';
-export type VirtualButton = 'e' | 'space' | 'tab' | 'q' | 'esc' | 'prevSlot' | 'nextSlot';
+export type VirtualButton = 'e' | 'space' | 'tab' | 'q' | 'esc' | 'prevSlot' | 'nextSlot' | 'chat';
 
 export interface MobileInventorySlot {
   name: string;
@@ -18,6 +18,7 @@ export interface MobileStatusBadge {
 
 export interface MobileHudState {
   inGame: boolean;
+  chatAvailable: boolean;
   activeSlot: number;
   inventory: (MobileInventorySlot | null)[];
   hp: number;
@@ -57,6 +58,7 @@ class MobileInputState {
   private hudListeners = new Set<(state: MobileHudState) => void>();
   private hudState: MobileHudState = {
     inGame: false,
+    chatAvailable: false,
     activeSlot: 0,
     inventory: [null, null, null],
     hp: 16,

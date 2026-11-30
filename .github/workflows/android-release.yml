@@ -464,6 +464,11 @@ jobs:
           cp -r dist-vega/* vega-app/assets/web/
           cp electron/icons/icon.png vega-app/assets/icon.png
           cp android/app/src/tv/res/drawable-xhdpi/tv_banner.png vega-app/assets/tv_banner.png
+          if grep -q '^icon *=' vega-app/manifest.toml; then
+            sed -i 's|^icon *=.*|icon = "assets/icon.png"|' vega-app/manifest.toml
+          else
+            sed -i '/^\[package\]/a icon = "assets/icon.png"' vega-app/manifest.toml
+          fi
           cd vega-app
           npm install
           npm run build:app

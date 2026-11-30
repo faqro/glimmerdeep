@@ -1082,6 +1082,10 @@ export class GameScene extends Phaser.Scene {
           if (!this.paused && !this.ui.isOverlayOpen()) {
             this.playerState.activeSlot = (this.playerState.activeSlot + 1) % 3;
           }
+        } else if (btn === 'chat') {
+          if (!this.paused && !this.ui.isOverlayOpen()) {
+            this.ui.openChatGamepad();
+          }
         } else if (btn === 'e') {
           if (!this.paused && !this.ui.isOverlayOpen()) {
             this.handleInteract();
@@ -12509,11 +12513,11 @@ export class GameScene extends Phaser.Scene {
   ): string {
     const resolvedActorId = actorId ?? this.playerState.id;
     if (this.specialObjs.merchant && Phaser.Math.Distance.Between(px, py, this.specialObjs.merchant.x, this.specialObjs.merchant.y) < 34) {
-      return `[${getControlActionText('interact')}] Talk to Mimi`;
+      return '[E] Talk to Mimi';
     }
     if (this.specialObjs.shrine && Phaser.Math.Distance.Between(px, py, this.specialObjs.shrine.x, this.specialObjs.shrine.y) < 32) {
       if (!this.hasActorUsedHealing(this.currentRoom, resolvedActorId)) {
-        return `[${getControlActionText('interact')}] Drink from Healing Shrine`;
+        return '[E] Drink from Healing Shrine';
       }
       if (localCoopSession.active) {
         return '[PROHIBITED] Fountain already used';

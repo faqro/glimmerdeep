@@ -54,6 +54,8 @@ const MOBILE_CSS = `
     justify-content: center;
     overflow: hidden;
     min-height: 0;
+    position: relative;
+    border-radius: 18px;
   }
 
   #game-container canvas {
@@ -67,11 +69,11 @@ const MOBILE_CSS = `
     width: 100%;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-start;
     padding: 6px 8px 6px;
     background: linear-gradient(180deg, #120f29 0%, #0b0917 100%);
     min-height: 0;
-    gap: 4px;
+    gap: 6px;
     overflow: hidden;
   }
 
@@ -172,8 +174,8 @@ const MOBILE_CSS = `
 
   .mc-stick-base {
     position: relative;
-    width: min(33vw, 130px);
-    height: min(33vw, 130px);
+    width: min(33vw, 130px, 18dvh);
+    height: min(33vw, 130px, 18dvh);
     border-radius: 50%;
     background: radial-gradient(circle at center, #1b1538 0%, #100d24 85%);
     border: 3px solid #6c5bb3;
@@ -208,8 +210,8 @@ const MOBILE_CSS = `
   }
 
   .mc-dpad {
-    width: min(33vw, 130px);
-    height: min(33vw, 130px);
+    width: min(33vw, 130px, 18dvh);
+    height: min(33vw, 130px, 18dvh);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -406,6 +408,17 @@ const MOBILE_CSS = `
     overflow: hidden;
   }
 
+  @media (max-height: 720px) {
+    .mc-pad-label {
+      display: none;
+    }
+
+    #mobile-controls {
+      padding-top: 4px;
+      gap: 4px;
+    }
+  }
+
   .mc-keyboard {
     width: 100%;
     height: 100%;
@@ -431,6 +444,34 @@ const MOBILE_CSS = `
     font-size: 10px;
     color: #f49ac1;
     letter-spacing: 0.8px;
+  }
+
+  .mc-kb-log {
+    width: 100%;
+    max-width: 300px;
+    max-height: 64px;
+    overflow-y: auto;
+    background: #0b0917;
+    border: 1px solid #4a3b7d;
+    padding: 3px 6px;
+    font-size: 10px;
+    line-height: 1.3;
+    color: #d8ccff;
+    text-align: left;
+    touch-action: pan-y;
+  }
+
+  .mc-kb-log.mc-hidden {
+    display: none;
+  }
+
+  .mc-kb-log-line {
+    overflow-wrap: anywhere;
+  }
+
+  .mc-kb-log-empty {
+    color: #7e71b8;
+    text-align: center;
   }
 
   .mc-kb-input {

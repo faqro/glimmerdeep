@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { isMobileMode } from './mobile/MobileInput';
 import { mountMobileShell } from './mobile/MobileShell';
+import { settingsSystem } from './systems/SettingsSystem';
 import { isAndroidTvBuild } from './utils/TvLayout';
 import { BootScene } from './scenes/BootScene';
 import { CreditsScene } from './scenes/CreditsScene';
@@ -19,6 +20,7 @@ import { UIScene } from './scenes/UIScene';
 
 if (isMobileMode()) {
   mountMobileShell();
+  settingsSystem.applyCrtScanlines();
 }
 
 const config: Phaser.Types.Core.GameConfig = {

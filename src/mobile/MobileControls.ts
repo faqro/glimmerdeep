@@ -41,6 +41,14 @@ export function initMobileControls(root: HTMLElement): void {
               <line x1="9" y1="12" x2="20" y2="12" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
             </svg>
           </button>
+          <button class="mc-btn mc-btn-circle mc-btn-act mc-hidden" data-btn="chat" aria-label="Team Chat" title="Team Chat">
+            <svg viewBox="0 0 24 24" class="mc-icon" aria-hidden="true">
+              <path d="M4 5h16v10H11l-5 4v-4H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <circle cx="8.5" cy="10" r="1.2" fill="currentColor"/>
+              <circle cx="12" cy="10" r="1.2" fill="currentColor"/>
+              <circle cx="15.5" cy="10" r="1.2" fill="currentColor"/>
+            </svg>
+          </button>
         </div>
       </div>
 
@@ -158,6 +166,8 @@ export function initMobileControls(root: HTMLElement): void {
   const mapBtn = root.querySelector<HTMLButtonElement>('[data-btn="tab"]');
   const dropBtn = root.querySelector<HTMLButtonElement>('[data-btn="q"]');
   const dodgeBtn = root.querySelector<HTMLButtonElement>('[data-btn="space"]');
+  const chatBtn = root.querySelector<HTMLButtonElement>('[data-btn="chat"]');
+  const keyboardEl = root.querySelector<HTMLElement>('#mc-keyboard');
   const pauseIcon = root.querySelector<SVGElement>('#mc-icon-pause');
   const backIcon = root.querySelector<SVGElement>('#mc-icon-back');
   const statsBar = root.querySelector<HTMLElement>('#mc-stats-bar');
@@ -182,13 +192,16 @@ export function initMobileControls(root: HTMLElement): void {
     const inGame = state.inGame;
     const activeItem = state.inventory[state.activeSlot] ?? null;
 
+    const keyboardOpen = !!keyboardEl && !keyboardEl.classList.contains('mc-hidden');
+
     mapBtn?.classList.toggle('mc-hidden', !inGame);
+    chatBtn?.classList.toggle('mc-hidden', !inGame || !state.chatAvailable);
     dodgeBtn?.classList.toggle('mc-hidden', !inGame);
     dropBtn?.classList.toggle('mc-hidden', !inGame || !activeItem);
     pauseIcon?.classList.toggle('mc-hidden', !inGame);
     backIcon?.classList.toggle('mc-hidden', inGame);
-    statsBar?.classList.toggle('mc-hidden', !inGame);
-    invBar?.classList.toggle('mc-hidden', !inGame);
+    statsBar?.classList.toggle('mc-hidden', !inGame || keyboardOpen);
+    invBar?.classList.toggle('mc-hidden', !inGame || keyboardOpen);
 
     if (!inGame) return;
 

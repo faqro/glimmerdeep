@@ -12,6 +12,8 @@ export interface VirtualKeyboardOptions {
   onChange?: (val: string) => void;
   onEnter: (val: string) => void;
   onCancel?: () => void;
+  // When set, the mobile keyboard shows a scrolling log above the input (used for team chat)
+  logLines?: string[];
 }
 
 interface KeyDef {
@@ -54,6 +56,7 @@ export class VirtualKeyboard {
   private domRoot: HTMLElement | null = null;
   private domTitleEl: HTMLElement | null = null;
   private domInputEl: HTMLElement | null = null;
+  private domLogEl: HTMLElement | null = null;
   private domKeyButtons: HTMLButtonElement[][] = [];
 
   public visible = false;
@@ -74,6 +77,7 @@ export class VirtualKeyboard {
     this.domRoot.innerHTML = `
       <div class="mc-kb-header">
         <div class="mc-kb-title" id="mc-kb-title">ENTER TEXT</div>
+        <div class="mc-kb-log mc-hidden" id="mc-kb-log"></div>
         <div class="mc-kb-input" id="mc-kb-input">_</div>
       </div>
       <div class="mc-kb-rows">
@@ -101,6 +105,7 @@ export class VirtualKeyboard {
 
     this.domTitleEl = this.domRoot.querySelector('#mc-kb-title');
     this.domInputEl = this.domRoot.querySelector('#mc-kb-input');
+    this.domLogEl = this.domRoot.querySelector('#mc-kb-log');
     this.domKeyButtons = KEY_ROWS.map((rowDefs, rIdx) =>
       rowDefs.map((def, cIdx) => {
         const el = this.domRoot!.querySelector<HTMLButtonElement>(`[data-kb-r="${rIdx}"][data-kb-c="${cIdx}"]`)!;
@@ -162,10 +167,12 @@ export class VirtualKeyboard {
 
     if (this.domRoot) {
       if (this.domTitleEl) this.domTitleEl.textContent = opts.title;
+      this.domLogEl?.classList.toggle('mc-hidden', !opts.logLines);
       document.getElementById('mc-columns')?.classList.add('mc-hidden');
       document.getElementById('mc-stats-bar')?.classList.add('mc-hidden');
       document.getElementById('mc-inv-bar')?.classList.add('mc-hidden');
       this.domRoot.classList.remove('mc-hidden');
+      if (opts.logLines) this.setLog(opts.logLines);
     } else {
       this.titleTxt.setText(opts.title);
       this.container.setVisible(true);
@@ -183,6 +190,26 @@ export class VirtualKeyboard {
         this.refreshDisplay();
       },
     });
+  }
+
+  public setLog(lines: string[]): void {
+    const el = this.domLogEl;
+    if (!el || el.classList.contains('mc-hidden')) return;
+    el.replaceChildren(
+      ...lines.map((line) => {
+        const row = document.createElement('div');
+        row.className = 'mc-kb-log-line';
+        row.textContent = line;
+        return row;
+      })
+    );
+    if (lines.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mc-kb-log-empty';
+      empty.textContent = 'No messages yet';
+      el.appendChild(empty);
+    }
+    el.scrollTop = el.scrollHeight;
   }
 
   public close(): void {

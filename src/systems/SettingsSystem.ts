@@ -176,16 +176,19 @@ class SettingsManager {
     }
   }
 
-  private applyCrtScanlines(): void {
+  public applyCrtScanlines(): void {
     if (typeof document === 'undefined') return;
     const id = 'glimmerdeep-crt-overlay';
     let el = document.getElementById(id);
     const container = document.getElementById('game-container');
     const mode = this.data.crtScanlines;
+    // On mobile the overlay is confined to the game screen so it doesn't cover the touch controls,
+    // and the screen's rounded corners come from the mobile shell CSS regardless of CRT mode.
+    const mobileScreen = document.getElementById('mobile-shell') ? container : null;
 
     if (mode === 'off') {
       if (el) el.remove();
-      if (container) {
+      if (container && !mobileScreen) {
         container.style.borderRadius = '';
         container.style.overflow = '';
       }
@@ -195,12 +198,13 @@ class SettingsManager {
     if (!el) {
       el = document.createElement('div');
       el.id = id;
-      el.style.position = 'fixed';
-      el.style.inset = '0';
       el.style.pointerEvents = 'none';
       el.style.zIndex = '9999';
-      document.body.appendChild(el);
     }
+    const host = mobileScreen ?? document.body;
+    if (el.parentElement !== host) host.appendChild(el);
+    el.style.position = mobileScreen ? 'absolute' : 'fixed';
+    el.style.inset = '0';
 
     if (mode === 'high') {
       el.style.background = [
@@ -209,7 +213,7 @@ class SettingsManager {
       ].join(', ');
       el.style.borderRadius = '22px';
       el.style.boxShadow = 'inset 0 0 38px rgba(0,0,0,0.72), inset 0 0 8px rgba(180,160,255,0.12)';
-      if (container) {
+      if (container && !mobileScreen) {
         container.style.borderRadius = '18px';
         container.style.overflow = 'hidden';
       }
@@ -218,7 +222,7 @@ class SettingsManager {
         'repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(8,6,18,0.28) 2px, rgba(8,6,18,0.28) 4px)';
       el.style.borderRadius = '';
       el.style.boxShadow = '';
-      if (container) {
+      if (container && !mobileScreen) {
         container.style.borderRadius = '';
         container.style.overflow = '';
       }
