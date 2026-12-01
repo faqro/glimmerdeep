@@ -111,6 +111,12 @@ interface AmazonIapPlugin {
 
 const amazonIap = registerPlugin<AmazonIapPlugin>('AmazonIap');
 
+export interface IapPurchaseResult {
+  unlocked: boolean;
+  cancelled?: boolean;
+  error?: string;
+}
+
 interface PlayServicesPlugin {
   isAvailable(): Promise<{ available: boolean; authenticated: boolean; billingReady: boolean }>;
   signIn(): Promise<{ authenticated: boolean }>;
@@ -286,10 +292,10 @@ class SteamSystem {
     return this._hasAvatarDlc;
   }
 
-  public async purchaseAvatarDlc(): Promise<boolean> {
+  public async purchaseAvatarDlcDetailed(): Promise<IapPurchaseResult> {
     if (hasAdminMasterUnlock()) {
       this._hasAvatarDlc = true;
-      return true;
+      return { unlocked: true };
     }
     const sku = getPlayIapSku();
     if (isGooglePlayBuild()) {
@@ -297,24 +303,34 @@ class SteamSystem {
         const res = await playServices.purchaseAvatarDlc({ sku });
         if (res?.unlocked) {
           this._hasAvatarDlc = true;
-          return true;
+          return { unlocked: true };
         }
-      } catch {
-        // ignore
+        return {
+          unlocked: false,
+          cancelled: Boolean(res?.cancelled),
+          error: res?.error,
+        };
+      } catch (err) {
+        return {
+          unlocked: false,
+          error: err instanceof Error ? err.message : 'Google Play Billing error',
+        };
       }
-      return false;
     }
     if (isAmazonBuild()) {
       try {
         const res = await amazonIap.purchaseAvatarDlc({ sku });
         if (res?.unlocked) {
           this._hasAvatarDlc = true;
-          return true;
+          return { unlocked: true };
         }
-      } catch {
-        // ignore
+        return { unlocked: false, cancelled: Boolean(res?.cancelled) };
+      } catch (err) {
+        return {
+          unlocked: false,
+          error: err instanceof Error ? err.message : 'Amazon IAP error',
+        };
       }
-      return false;
     }
     if (isVegaOsBuild()) {
       try {
@@ -327,15 +343,24 @@ class SteamSystem {
             } catch {
               // ignore
             }
-            return true;
+            return { unlocked: true };
           }
+          return { unlocked: false, cancelled: Boolean(res?.cancelled) };
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        return {
+          unlocked: false,
+          error: err instanceof Error ? err.message : 'Vega IAP error',
+        };
       }
-      return false;
+      return { unlocked: false, error: 'IAP unavailable' };
     }
-    return false;
+    return { unlocked: false, error: 'IAP unavailable' };
+  }
+
+  public async purchaseAvatarDlc(): Promise<boolean> {
+    const res = await this.purchaseAvatarDlcDetailed();
+    return res.unlocked;
   }
 
   public async unlockAchievement(id: SteamAchievementId): Promise<void> {

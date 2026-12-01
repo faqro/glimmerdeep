@@ -14,6 +14,7 @@ import com.android.billingclient.api.Purchase;
 import com.android.billingclient.api.PurchasesUpdatedListener;
 import com.android.billingclient.api.QueryProductDetailsParams;
 import com.android.billingclient.api.QueryPurchasesParams;
+import com.android.billingclient.api.UnfetchedProduct;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -29,6 +30,7 @@ import com.google.android.gms.games.leaderboard.LeaderboardVariant;
 import com.google.android.gms.games.snapshot.Snapshot;
 import com.google.android.gms.games.snapshot.SnapshotMetadataChange;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -37,8 +39,15 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
     private static final String DEFAULT_DLC_SKU = "glimmerdeep_expansion";
     private static final int RC_LEADERBOARD_UI = 9004;
 
+    private interface BillingConnectCallback {
+        void onConnected();
+        void onFailed(BillingResult result);
+    }
+
     private BillingClient billingClient;
     private boolean billingReady = false;
+    private boolean billingConnecting = false;
+    private final List<BillingConnectCallback> pendingConnectCallbacks = new ArrayList<>();
     private boolean hasDlcEntitlement = false;
     private PluginCall pendingPurchaseCall = null;
     private String pendingPurchaseSku = DEFAULT_DLC_SKU;
@@ -63,28 +72,72 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
         connectBilling(null);
     }
 
-    private void connectBilling(Runnable onConnected) {
-        if (billingClient == null) return;
+    private String formatBillingError(String prefix, BillingResult result) {
+        if (result == null) return prefix;
+        String debug = result.getDebugMessage();
+        if (debug != null && !debug.isEmpty()) {
+            return prefix + " (" + result.getResponseCode() + ": " + debug + ")";
+        }
+        return prefix + " (" + result.getResponseCode() + ")";
+    }
+
+    private void connectBilling(BillingConnectCallback callback) {
+        if (billingClient == null) {
+            if (callback != null) {
+                callback.onFailed(BillingResult.newBuilder()
+                    .setResponseCode(BillingClient.BillingResponseCode.BILLING_UNAVAILABLE)
+                    .setDebugMessage("BillingClient not initialized")
+                    .build());
+            }
+            return;
+        }
         if (billingClient.isReady()) {
             billingReady = true;
-            if (onConnected != null) onConnected.run();
+            if (callback != null) callback.onConnected();
+            return;
+        }
+        boolean shouldStartConnection = false;
+        synchronized (pendingConnectCallbacks) {
+            if (callback != null) {
+                pendingConnectCallbacks.add(callback);
+            }
+            if (!billingConnecting) {
+                billingConnecting = true;
+                shouldStartConnection = true;
+            }
+        }
+        if (!shouldStartConnection) {
             return;
         }
         billingClient.startConnection(new BillingClientStateListener() {
             @Override
             public void onBillingSetupFinished(@NonNull BillingResult result) {
+                List<BillingConnectCallback> callbacks;
+                synchronized (pendingConnectCallbacks) {
+                    billingConnecting = false;
+                    callbacks = new ArrayList<>(pendingConnectCallbacks);
+                    pendingConnectCallbacks.clear();
+                }
                 if (result.getResponseCode() == BillingClient.BillingResponseCode.OK) {
                     billingReady = true;
                     queryOwnedIap(null, DEFAULT_DLC_SKU);
-                    if (onConnected != null) onConnected.run();
+                    for (BillingConnectCallback cb : callbacks) {
+                        cb.onConnected();
+                    }
                 } else {
                     billingReady = false;
+                    for (BillingConnectCallback cb : callbacks) {
+                        cb.onFailed(result);
+                    }
                 }
             }
 
             @Override
             public void onBillingServiceDisconnected() {
                 billingReady = false;
+                synchronized (pendingConnectCallbacks) {
+                    billingConnecting = false;
+                }
             }
         });
     }
@@ -158,10 +211,15 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
         int code = billingResult.getResponseCode();
         if (code == BillingClient.BillingResponseCode.OK && purchases != null) {
             boolean unlocked = false;
+            boolean pending = false;
             for (Purchase p : purchases) {
-                if (p.getPurchaseState() == Purchase.PurchaseState.PURCHASED && p.getProducts().contains(pendingPurchaseSku)) {
-                    unlocked = true;
-                    acknowledgeIfNeeded(p);
+                if (p.getProducts().contains(pendingPurchaseSku)) {
+                    if (p.getPurchaseState() == Purchase.PurchaseState.PURCHASED) {
+                        unlocked = true;
+                        acknowledgeIfNeeded(p);
+                    } else if (p.getPurchaseState() == Purchase.PurchaseState.PENDING) {
+                        pending = true;
+                    }
                 }
             }
             if (unlocked) hasDlcEntitlement = true;
@@ -169,11 +227,15 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
                 JSObject ret = new JSObject();
                 ret.put("unlocked", unlocked || hasDlcEntitlement);
                 ret.put("cancelled", false);
+                if (!unlocked && !hasDlcEntitlement && pending) {
+                    ret.put("error", "Purchase pending approval");
+                }
                 pendingPurchaseCall.resolve(ret);
                 pendingPurchaseCall = null;
             }
         } else if (code == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) {
             hasDlcEntitlement = true;
+            queryOwnedIap(null, pendingPurchaseSku);
             if (pendingPurchaseCall != null) {
                 JSObject ret = new JSObject();
                 ret.put("unlocked", true);
@@ -185,7 +247,11 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
             if (pendingPurchaseCall != null) {
                 JSObject ret = new JSObject();
                 ret.put("unlocked", hasDlcEntitlement);
-                ret.put("cancelled", code == BillingClient.BillingResponseCode.USER_CANCELED);
+                boolean cancelled = code == BillingClient.BillingResponseCode.USER_CANCELED;
+                ret.put("cancelled", cancelled);
+                if (!cancelled && !hasDlcEntitlement) {
+                    ret.put("error", formatBillingError("Purchase failed", billingResult));
+                }
                 pendingPurchaseCall.resolve(ret);
                 pendingPurchaseCall = null;
             }
@@ -241,7 +307,17 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
     public void hasAvatarDlc(PluginCall call) {
         String sku = call.getString("sku", DEFAULT_DLC_SKU);
         if (billingClient == null || !billingClient.isReady()) {
-            connectBilling(() -> queryOwnedIap(call, sku));
+            connectBilling(new BillingConnectCallback() {
+                @Override
+                public void onConnected() {
+                    queryOwnedIap(call, sku);
+                }
+
+                @Override
+                public void onFailed(BillingResult result) {
+                    call.resolve(new JSObject().put("unlocked", hasDlcEntitlement));
+                }
+            });
             return;
         }
         queryOwnedIap(call, sku);
@@ -251,8 +327,8 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
     public void purchaseAvatarDlc(PluginCall call) {
         String sku = call.getString("sku", DEFAULT_DLC_SKU);
         Activity activity = getActivity();
-        if (activity == null) {
-            call.resolve(new JSObject().put("unlocked", hasDlcEntitlement).put("cancelled", false));
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            call.resolve(new JSObject().put("unlocked", hasDlcEntitlement).put("cancelled", false).put("error", "Activity unavailable"));
             return;
         }
         if (hasDlcEntitlement) {
@@ -260,47 +336,102 @@ public class PlayServicesPlugin extends Plugin implements PurchasesUpdatedListen
             return;
         }
         Runnable launchFlow = () -> {
-            QueryProductDetailsParams queryParams = QueryProductDetailsParams.newBuilder()
-                .setProductList(Collections.singletonList(
-                    QueryProductDetailsParams.Product.newBuilder()
-                        .setProductId(sku)
-                        .setProductType(BillingClient.ProductType.INAPP)
-                        .build()
-                ))
-                .build();
-            billingClient.queryProductDetailsAsync(queryParams, (billingResult, queryProductDetailsResult) -> {
-                List<ProductDetails> productDetailsList =
-                    queryProductDetailsResult != null ? queryProductDetailsResult.getProductDetailsList() : null;
-                if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK || productDetailsList == null || productDetailsList.isEmpty()) {
-                    call.resolve(new JSObject().put("unlocked", false).put("cancelled", false).put("error", "Product unavailable"));
-                    return;
-                }
-                ProductDetails details = productDetailsList.get(0);
-                pendingPurchaseSku = sku;
-                pendingPurchaseCall = call;
-                BillingFlowParams.ProductDetailsParams.Builder pdParams = BillingFlowParams.ProductDetailsParams.newBuilder()
-                    .setProductDetails(details);
-                List<ProductDetails.OneTimePurchaseOfferDetails> offers = details.getOneTimePurchaseOfferDetailsList();
-                ProductDetails.OneTimePurchaseOfferDetails offer =
-                    (offers != null && !offers.isEmpty()) ? offers.get(0) : details.getOneTimePurchaseOfferDetails();
-                if (offer != null && offer.getOfferToken() != null && !offer.getOfferToken().isEmpty()) {
-                    pdParams.setOfferToken(offer.getOfferToken());
-                }
-                BillingFlowParams flowParams = BillingFlowParams.newBuilder()
-                    .setProductDetailsParamsList(Collections.singletonList(pdParams.build()))
+            try {
+                QueryProductDetailsParams queryParams = QueryProductDetailsParams.newBuilder()
+                    .setProductList(Collections.singletonList(
+                        QueryProductDetailsParams.Product.newBuilder()
+                            .setProductId(sku)
+                            .setProductType(BillingClient.ProductType.INAPP)
+                            .build()
+                    ))
                     .build();
-                activity.runOnUiThread(() -> {
-                    BillingResult launchRes = billingClient.launchBillingFlow(activity, flowParams);
-                    if (launchRes.getResponseCode() != BillingClient.BillingResponseCode.OK && pendingPurchaseCall != null) {
-                        pendingPurchaseCall.resolve(new JSObject().put("unlocked", false).put("cancelled", false));
-                        pendingPurchaseCall = null;
+                billingClient.queryProductDetailsAsync(queryParams, (billingResult, queryProductDetailsResult) -> {
+                    List<ProductDetails> productDetailsList =
+                        queryProductDetailsResult != null ? queryProductDetailsResult.getProductDetailsList() : null;
+                    if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK || productDetailsList == null || productDetailsList.isEmpty()) {
+                        String err = "Product unavailable";
+                        if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK) {
+                            err = formatBillingError("Product query failed", billingResult);
+                        } else if (queryProductDetailsResult != null && queryProductDetailsResult.getUnfetchedProductList() != null && !queryProductDetailsResult.getUnfetchedProductList().isEmpty()) {
+                            UnfetchedProduct unfetched = queryProductDetailsResult.getUnfetchedProductList().get(0);
+                            err = "Product unavailable (status " + unfetched.getStatusCode() + ")";
+                        }
+                        call.resolve(new JSObject().put("unlocked", false).put("cancelled", false).put("error", err));
+                        return;
+                    }
+                    try {
+                        ProductDetails details = productDetailsList.get(0);
+                        BillingFlowParams.ProductDetailsParams.Builder pdParams = BillingFlowParams.ProductDetailsParams.newBuilder()
+                            .setProductDetails(details);
+                        ProductDetails.OneTimePurchaseOfferDetails offer = details.getOneTimePurchaseOfferDetails();
+                        if (offer == null) {
+                            List<ProductDetails.OneTimePurchaseOfferDetails> offers = details.getOneTimePurchaseOfferDetailsList();
+                            if (offers != null && !offers.isEmpty()) {
+                                offer = offers.get(0);
+                            }
+                        }
+                        if (offer != null && offer.getOfferToken() != null && !offer.getOfferToken().isEmpty()) {
+                            pdParams.setOfferToken(offer.getOfferToken());
+                        }
+                        BillingFlowParams flowParams = BillingFlowParams.newBuilder()
+                            .setProductDetailsParamsList(Collections.singletonList(pdParams.build()))
+                            .build();
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) {
+                                call.resolve(new JSObject().put("unlocked", false).put("cancelled", false).put("error", "Activity unavailable"));
+                                return;
+                            }
+                            if (pendingPurchaseCall != null) {
+                                pendingPurchaseCall.resolve(new JSObject().put("unlocked", hasDlcEntitlement).put("cancelled", true));
+                                pendingPurchaseCall = null;
+                            }
+                            pendingPurchaseSku = sku;
+                            pendingPurchaseCall = call;
+                            BillingResult launchRes = billingClient.launchBillingFlow(activity, flowParams);
+                            int code = launchRes.getResponseCode();
+                            if (code == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) {
+                                hasDlcEntitlement = true;
+                                queryOwnedIap(null, sku);
+                                if (pendingPurchaseCall != null) {
+                                    pendingPurchaseCall.resolve(new JSObject().put("unlocked", true).put("cancelled", false));
+                                    pendingPurchaseCall = null;
+                                }
+                            } else if (code != BillingClient.BillingResponseCode.OK && pendingPurchaseCall != null) {
+                                pendingPurchaseCall.resolve(
+                                    new JSObject()
+                                        .put("unlocked", false)
+                                        .put("cancelled", false)
+                                        .put("error", formatBillingError("Billing launch failed", launchRes))
+                                );
+                                pendingPurchaseCall = null;
+                            }
+                        });
+                    } catch (Exception e) {
+                        call.resolve(new JSObject().put("unlocked", false).put("cancelled", false).put("error", e.getMessage() != null ? e.getMessage() : "Billing error"));
                     }
                 });
-            });
+            } catch (Exception e) {
+                call.resolve(new JSObject().put("unlocked", false).put("cancelled", false).put("error", e.getMessage() != null ? e.getMessage() : "Billing error"));
+            }
         };
 
         if (billingClient == null || !billingClient.isReady()) {
-            connectBilling(launchFlow);
+            connectBilling(new BillingConnectCallback() {
+                @Override
+                public void onConnected() {
+                    launchFlow.run();
+                }
+
+                @Override
+                public void onFailed(BillingResult result) {
+                    call.resolve(
+                        new JSObject()
+                            .put("unlocked", false)
+                            .put("cancelled", false)
+                            .put("error", formatBillingError("Play Billing unavailable", result))
+                    );
+                }
+            });
         } else {
             launchFlow.run();
         }

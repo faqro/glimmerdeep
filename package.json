@@ -1,6 +1,6 @@
 {
   "name": "glimmerdeep",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "description": "16-bit top-down action roguelike",
   "main": "electron/main.cjs",
   "type": "commonjs",

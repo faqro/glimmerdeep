@@ -45,7 +45,7 @@ interface GlimmerdeepDesktopBridge {
 
 interface VegaIapBridge {
   hasEntitlement?: (sku: string) => Promise<boolean>;
-  purchase?: (sku: string) => Promise<{ unlocked: boolean }>;
+  purchase?: (sku: string) => Promise<{ unlocked: boolean; cancelled?: boolean }>;
 }
 
 interface Window {

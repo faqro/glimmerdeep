@@ -38,6 +38,9 @@ export class MenuScene extends Phaser.Scene {
   private petsBtnTxt?: Phaser.GameObjects.BitmapText;
   private selectedAvatarIndex = 0;
   private dlcUnlocked = false;
+  private iapPurchaseInFlight = false;
+  private iapStatusTxt?: Phaser.GameObjects.BitmapText;
+  private iapStatusTimer?: Phaser.Time.TimerEvent;
   private nameBoxBg!: Phaser.GameObjects.Rectangle;
   private nameText!: Phaser.GameObjects.BitmapText;
 
@@ -83,6 +86,9 @@ export class MenuScene extends Phaser.Scene {
     this.joinCode = '';
     this.mobileFocusIndex = 0;
     this.modalFocusIndex = 0;
+    this.iapPurchaseInFlight = false;
+    this.iapStatusTimer?.remove(false);
+    this.iapStatusTimer = undefined;
     const isSteam = isSteamworksBuild();
     const isPlay = isGooglePlayBuild();
     const hasIap = isIapBuild();
@@ -161,24 +167,12 @@ export class MenuScene extends Phaser.Scene {
     this.skinsBtnTxt = addPixelText(this, 66, 152, 'SKINS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
     this.petsBtnBg = this.add.image(126, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(showSkinsPets);
     this.petsBtnTxt = addPixelText(this, 126, 152, 'PETS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
-
-    const openIapFor = (targetScene: 'SkinScene' | 'PetScene') => {
-      if (this.joinModal.visible || !hasIap) return;
-      SoundSystem.playPickup();
-      void steamSystem.purchaseAvatarDlc().then((unlocked) => {
-        if (unlocked && this.scene.isActive('MenuScene')) {
-          this.dlcUnlocked = true;
-          this.applyDlcAvatarSelection();
-          this.refreshMobileFocus();
-          this.scene.start(targetScene);
-        }
-      });
-    };
+    this.iapStatusTxt = addPixelText(this, 96, 224, '', 8, 0xf49ac1, 0.5, 0.5, 132).setVisible(false);
 
     const openSkinBrowser = () => {
       if (this.joinModal.visible) return;
       if (!this.dlcUnlocked) {
-        openIapFor('SkinScene');
+        this.openIapFor('SkinScene');
         return;
       }
       SoundSystem.playPickup();
@@ -187,7 +181,7 @@ export class MenuScene extends Phaser.Scene {
     const openPetBrowser = () => {
       if (this.joinModal.visible) return;
       if (!this.dlcUnlocked) {
-        openIapFor('PetScene');
+        this.openIapFor('PetScene');
         return;
       }
       SoundSystem.playPickup();
@@ -819,15 +813,7 @@ export class MenuScene extends Phaser.Scene {
         SoundSystem.playPickup();
         this.scene.start('SkinScene');
       } else {
-        SoundSystem.playPickup();
-        void steamSystem.purchaseAvatarDlc().then((unlocked) => {
-          if (unlocked && this.scene.isActive('MenuScene')) {
-            this.dlcUnlocked = true;
-            this.applyDlcAvatarSelection();
-            this.refreshMobileFocus();
-            this.scene.start('SkinScene');
-          }
-        });
+        this.openIapFor('SkinScene');
       }
       return;
     }
@@ -837,15 +823,7 @@ export class MenuScene extends Phaser.Scene {
         SoundSystem.playPickup();
         this.scene.start('PetScene');
       } else {
-        SoundSystem.playPickup();
-        void steamSystem.purchaseAvatarDlc().then((unlocked) => {
-          if (unlocked && this.scene.isActive('MenuScene')) {
-            this.dlcUnlocked = true;
-            this.applyDlcAvatarSelection();
-            this.refreshMobileFocus();
-            this.scene.start('PetScene');
-          }
-        });
+        this.openIapFor('PetScene');
       }
       return;
     }
@@ -955,6 +933,53 @@ export class MenuScene extends Phaser.Scene {
       } else {
         this.previewPetSprite.setVisible(false);
       }
+    }
+  }
+
+  private openIapFor(targetScene: 'SkinScene' | 'PetScene'): void {
+    if (this.joinModal.visible || !isIapBuild() || this.iapPurchaseInFlight) return;
+    this.iapPurchaseInFlight = true;
+    this.showIapStatus('OPENING STORE...', 0x66ffd9, 0);
+    SoundSystem.playPickup();
+    void steamSystem
+      .purchaseAvatarDlcDetailed()
+      .then((res) => {
+        this.iapPurchaseInFlight = false;
+        if (!this.scene.isActive('MenuScene')) return;
+        if (res.unlocked) {
+          this.iapStatusTxt?.setVisible(false);
+          this.dlcUnlocked = true;
+          this.applyDlcAvatarSelection();
+          this.refreshMobileFocus();
+          this.scene.start(targetScene);
+          return;
+        }
+        if (!res.cancelled) {
+          const msg = (res.error || 'STORE UNAVAILABLE').toUpperCase().slice(0, 34);
+          this.showIapStatus(msg, 0xf49ac1, 3500);
+        } else {
+          this.iapStatusTxt?.setVisible(false);
+        }
+      })
+      .catch(() => {
+        this.iapPurchaseInFlight = false;
+        if (this.scene.isActive('MenuScene')) {
+          this.showIapStatus('STORE UNAVAILABLE', 0xf49ac1, 3500);
+        }
+      });
+  }
+
+  private showIapStatus(message: string, color: number, autoHideMs: number): void {
+    this.iapStatusTimer?.remove(false);
+    this.iapStatusTimer = undefined;
+    if (!this.iapStatusTxt?.active) return;
+    this.iapStatusTxt.setText(message).setTint(color).setVisible(true);
+    if (autoHideMs > 0) {
+      this.iapStatusTimer = this.time.delayedCall(autoHideMs, () => {
+        if (this.iapStatusTxt?.active) {
+          this.iapStatusTxt.setVisible(false);
+        }
+      });
     }
   }
 

@@ -6,7 +6,7 @@ import { inputSystem } from '../systems/InputSystem';
 import { decodeSoloRunScore, isGooglePlayBuild, LeaderboardName, steamSystem } from '../systems/SteamSystem';
 import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
-const TABS: LeaderboardName[] = ['Solo Speedrun', 'Co-op Speedrun', 'Solo All Runs'];
+const TABS: LeaderboardName[] = ['Solo All Runs', 'Solo Speedrun', 'Co-op Speedrun'];
 
 function formatTimeMs(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms) || ms <= 0) return '--:--.--';
@@ -25,8 +25,8 @@ function formatRunProgress(score: number | null): string {
 }
 
 export class LeaderboardScene extends Phaser.Scene {
-  private activeTab: LeaderboardName = 'Solo Speedrun';
-  private focusIdx = 4; // 0: solo tab, 1: coop tab, 2: all runs tab, 3: open steam/play games, 4: back
+  private activeTab: LeaderboardName = 'Solo All Runs';
+  private focusIdx = 4; // 0: all runs tab, 1: solo tab, 2: coop tab, 3: open steam/play games, 4: back
   private loadSeq = 0;
 
   private soloTabBg!: Phaser.GameObjects.Image;
@@ -54,21 +54,21 @@ export class LeaderboardScene extends Phaser.Scene {
 
   create(): void {
     setupMenuViewport(this);
-    this.activeTab = 'Solo Speedrun';
+    this.activeTab = 'Solo All Runs';
     this.focusIdx = 4;
     this.loadSeq = 0;
 
     this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
     addPixelText(this, 180, 18, 'LEADERBOARDS', 16, 0xf49ac1, 0.5, 0.5);
 
-    this.soloTabBg = this.add.image(71, 42, 'ui_btn').setDisplaySize(106, 18);
-    this.soloTabTxt = addPixelText(this, 71, 42, 'SOLO SPEEDRUN', 8, 0xffffff, 0.5, 0.5);
+    this.allRunsTabBg = this.add.image(71, 42, 'ui_btn').setDisplaySize(106, 18);
+    this.allRunsTabTxt = addPixelText(this, 71, 42, 'SOLO ALL RUNS', 8, 0xffffff, 0.5, 0.5);
 
-    this.coopTabBg = this.add.image(180, 42, 'ui_btn').setDisplaySize(106, 18);
-    this.coopTabTxt = addPixelText(this, 180, 42, 'CO-OP SPEEDRUN', 8, 0xffffff, 0.5, 0.5);
+    this.soloTabBg = this.add.image(180, 42, 'ui_btn').setDisplaySize(106, 18);
+    this.soloTabTxt = addPixelText(this, 180, 42, 'SOLO SPEEDRUN', 8, 0xffffff, 0.5, 0.5);
 
-    this.allRunsTabBg = this.add.image(289, 42, 'ui_btn').setDisplaySize(106, 18);
-    this.allRunsTabTxt = addPixelText(this, 289, 42, 'SOLO ALL RUNS', 8, 0xffffff, 0.5, 0.5);
+    this.coopTabBg = this.add.image(289, 42, 'ui_btn').setDisplaySize(106, 18);
+    this.coopTabTxt = addPixelText(this, 289, 42, 'CO-OP SPEEDRUN', 8, 0xffffff, 0.5, 0.5);
 
     // Personal stats bar
     this.add.rectangle(180, 68, 328, 22, 0x181430).setStrokeStyle(1, 0x5d4e9e);
@@ -187,9 +187,9 @@ export class LeaderboardScene extends Phaser.Scene {
 
   private refreshFocusVisuals(): void {
     const tabEntries: Array<{ tab: LeaderboardName; idx: number; bg: Phaser.GameObjects.Image; txt: Phaser.GameObjects.BitmapText }> = [
-      { tab: 'Solo Speedrun', idx: 0, bg: this.soloTabBg, txt: this.soloTabTxt },
-      { tab: 'Co-op Speedrun', idx: 1, bg: this.coopTabBg, txt: this.coopTabTxt },
-      { tab: 'Solo All Runs', idx: 2, bg: this.allRunsTabBg, txt: this.allRunsTabTxt },
+      { tab: 'Solo All Runs', idx: 0, bg: this.allRunsTabBg, txt: this.allRunsTabTxt },
+      { tab: 'Solo Speedrun', idx: 1, bg: this.soloTabBg, txt: this.soloTabTxt },
+      { tab: 'Co-op Speedrun', idx: 2, bg: this.coopTabBg, txt: this.coopTabTxt },
     ];
     for (const entry of tabEntries) {
       const active = this.activeTab === entry.tab;
