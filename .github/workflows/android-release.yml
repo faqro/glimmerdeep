@@ -28,6 +28,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Install dependencies
         run: npm ci
@@ -59,7 +63,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleStandaloneRelease --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew assembleStandaloneRelease --no-daemon; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle build failed (attempt $attempt/3), retrying in 15s..."
+            sleep 15
+          done
 
       - name: Prepare APK artifact
         env:
@@ -103,6 +116,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Setup Ruby & Fastlane CLI
         uses: ruby/setup-ruby@v1
@@ -147,7 +164,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew bundlePlayMobileRelease --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew bundlePlayMobileRelease --no-daemon; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle build failed (attempt $attempt/3), retrying in 15s..."
+            sleep 15
+          done
 
       - name: Upload Play Mobile AAB artifact
         uses: actions/upload-artifact@v4
@@ -198,6 +224,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Setup Ruby & Fastlane CLI
         uses: ruby/setup-ruby@v1
@@ -242,7 +272,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew bundlePlayTvRelease --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew bundlePlayTvRelease --no-daemon; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle build failed (attempt $attempt/3), retrying in 15s..."
+            sleep 15
+          done
 
       - name: Upload Play TV AAB artifact
         uses: actions/upload-artifact@v4
@@ -293,6 +332,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Install dependencies
         run: npm ci
@@ -326,7 +369,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleAmazonFireRelease --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew assembleAmazonFireRelease --no-daemon; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle build failed (attempt $attempt/3), retrying in 15s..."
+            sleep 15
+          done
 
       - name: Upload Amazon Fire APK artifact
         uses: actions/upload-artifact@v4
@@ -357,6 +409,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Install dependencies
         run: npm ci
@@ -390,7 +446,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleAmazonFireTvRelease --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew assembleAmazonFireTvRelease --no-daemon; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle build failed (attempt $attempt/3), retrying in 15s..."
+            sleep 15
+          done
 
       - name: Upload Amazon Fire TV APK artifact
         uses: actions/upload-artifact@v4
