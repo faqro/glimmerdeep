@@ -121,9 +121,9 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
-    playMobileImplementation 'com.android.billingclient:billing:7.1.1'
+    playMobileImplementation 'com.android.billingclient:billing:8.3.0'
     playMobileImplementation 'com.google.android.gms:play-services-games-v2:20.1.2'
-    playTvImplementation 'com.android.billingclient:billing:7.1.1'
+    playTvImplementation 'com.android.billingclient:billing:8.3.0'
     playTvImplementation 'com.google.android.gms:play-services-games-v2:20.1.2'
     amazonFireImplementation 'com.amazon.device:amazon-appstore-sdk:3.0.4'
     amazonFireTvImplementation 'com.amazon.device:amazon-appstore-sdk:3.0.4'
