@@ -9,8 +9,8 @@ Available on:
 - [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (i was bored)
 
 Coming soon:
-- Steam (Windows/Linux/macOS)
-- Google Play Store (Android/Android TV)
+- [Steam](https://store.steampowered.com/app/1715140) (Windows/Linux/macOS)
+- [Google Play Store](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Android/Android TV)
 - Fire OS (Mobile/Fire TV)
 
 ## Local Development
