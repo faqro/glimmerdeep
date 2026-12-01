@@ -2,6 +2,17 @@
 
 16-bit top-down cozy dungeon roguelike built with Phaser, TypeScript, Vite, Electron, and Capacitor.
 
+Available on:
+- [Windows](https://github.com/faqro/glimmerdeep/releases/latest)
+- [Android](https://github.com/faqro/glimmerdeep/releases/latest)
+- [Web/PWA](https://faqro.github.io/glimmerdeep)
+- [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (i was bored)
+
+Coming soon:
+- Steam (Windows/Linux/macOS)
+- Google Play Store (Android/Android TV)
+- Fire OS (Mobile/Fire TV)
+
 ## Local Development
 
 ```bash
