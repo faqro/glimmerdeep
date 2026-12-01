@@ -207,10 +207,45 @@ ipcMain.handle('steam:submitLeaderboardTime', async (_event, leaderboardName, ti
   }
 });
 
+ipcMain.handle('steam:submitLeaderboardScore', async (_event, leaderboardName, score) => {
+  if (!steamClient || typeof score !== 'number' || !Number.isFinite(score) || score <= 0) {
+    return false;
+  }
+  const roundedScore = Math.max(1, Math.round(score));
+  const lbName = String(leaderboardName || 'Solo All Runs');
+
+  try {
+    const prev = steamClient.stats.getInt('solo_best_run_score');
+    if (prev === null || prev <= 0 || roundedScore > prev) {
+      steamClient.stats.setInt('solo_best_run_score', roundedScore);
+    }
+    const runs = steamClient.stats.getInt('solo_runs') ?? 0;
+    steamClient.stats.setInt('solo_runs', runs + 1);
+    steamClient.stats.store();
+
+    if (steamClient.leaderboard && typeof steamClient.leaderboard.findOrCreateLeaderboard === 'function') {
+      const lb = await steamClient.leaderboard.findOrCreateLeaderboard(
+        lbName,
+        'Descending',
+        'Numeric'
+      );
+      if (lb && typeof lb.uploadScore === 'function') {
+        await lb.uploadScore(roundedScore, 'KeepBest');
+      }
+    }
+    return true;
+  } catch (err) {
+    console.warn('[Steamworks] submitLeaderboardScore failed:', err?.message || err);
+    return false;
+  }
+});
+
 ipcMain.handle('steam:getLeaderboardData', async (_event, leaderboardName) => {
-  const isCoop = String(leaderboardName || '').toLowerCase().includes('co-op');
-  const bestStat = isCoop ? 'mp_best_time_ms' : 'solo_best_time_ms';
-  const clearsStat = isCoop ? 'mp_clears' : 'solo_clears';
+  const lbName = String(leaderboardName || 'Solo Speedrun');
+  const isAllRuns = lbName.toLowerCase().includes('all runs');
+  const isCoop = lbName.toLowerCase().includes('co-op');
+  const bestStat = isAllRuns ? 'solo_best_run_score' : isCoop ? 'mp_best_time_ms' : 'solo_best_time_ms';
+  const clearsStat = isAllRuns ? 'solo_runs' : isCoop ? 'mp_clears' : 'solo_clears';
 
   if (!steamClient) {
     return { available: false, bestTimeMs: null, clears: 0, entries: [], appId: null };
@@ -238,9 +273,9 @@ ipcMain.handle('steam:getLeaderboardData', async (_event, leaderboardName) => {
   try {
     if (steamClient.leaderboard && typeof steamClient.leaderboard.findOrCreateLeaderboard === 'function') {
       const lb = await steamClient.leaderboard.findOrCreateLeaderboard(
-        String(leaderboardName || 'Solo Speedrun'),
-        'Ascending',
-        'TimeMilliseconds'
+        lbName,
+        isAllRuns ? 'Descending' : 'Ascending',
+        isAllRuns ? 'Numeric' : 'TimeMilliseconds'
       );
       const selfId = steamClient.localplayer?.getSteamId?.()?.steamId64?.toString?.() ?? '';
       let rawEntries = null;

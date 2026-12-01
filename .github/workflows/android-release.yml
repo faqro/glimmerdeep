@@ -121,6 +121,7 @@ jobs:
           VITE_PLAY_IAP_SKU: ${{ vars.PLAY_IAP_SKU || 'glimmerdeep_expansion' }}
           VITE_PGS_LB_SOLO: ${{ secrets.PGS_LB_SOLO }}
           VITE_PGS_LB_COOP: ${{ secrets.PGS_LB_COOP }}
+          VITE_PGS_LB_SOLO_ALL_RUNS: ${{ secrets.PGS_LB_SOLO_ALL_RUNS }}
           VITE_PGS_ACHIEVEMENT_MAP: ${{ secrets.PGS_ACHIEVEMENT_MAP }}
         run: npm run android:sync
 
@@ -148,8 +149,14 @@ jobs:
           chmod +x gradlew
           ./gradlew bundlePlayMobileRelease --no-daemon
 
+      - name: Upload Play Mobile AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glimmerdeep-play-mobile-aab
+          path: android/app/build/outputs/bundle/playMobileRelease/app-playMobile-release.aab
+
       - name: Publish Mobile AAB to Google Play Console (fastlane supply)
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && vars.DISABLE_GPLAY_UPLOAD != 'true'
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           PLAY_MOBILE_TRACK: ${{ vars.PLAY_MOBILE_TRACK || 'internal' }}
@@ -209,6 +216,7 @@ jobs:
           VITE_PLAY_IAP_SKU: ${{ vars.PLAY_IAP_SKU || 'glimmerdeep_expansion' }}
           VITE_PGS_LB_SOLO: ${{ secrets.PGS_LB_SOLO }}
           VITE_PGS_LB_COOP: ${{ secrets.PGS_LB_COOP }}
+          VITE_PGS_LB_SOLO_ALL_RUNS: ${{ secrets.PGS_LB_SOLO_ALL_RUNS }}
           VITE_PGS_ACHIEVEMENT_MAP: ${{ secrets.PGS_ACHIEVEMENT_MAP }}
         run: npm run android:sync:tv
 
@@ -236,8 +244,14 @@ jobs:
           chmod +x gradlew
           ./gradlew bundlePlayTvRelease --no-daemon
 
+      - name: Upload Play TV AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glimmerdeep-play-tv-aab
+          path: android/app/build/outputs/bundle/playTvRelease/app-playTv-release.aab
+
       - name: Publish Android TV AAB to Google Play Console (fastlane supply)
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && vars.DISABLE_GPLAY_UPLOAD != 'true'
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           PLAY_TV_TRACK: ${{ vars.PLAY_TV_TRACK || 'internal' }}

@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('glimmerdeepDesktop', {
   unlockAchievement: (id) => ipcRenderer.invoke('steam:unlockAchievement', id),
   submitLeaderboardTime: (name, timeMs) =>
     ipcRenderer.invoke('steam:submitLeaderboardTime', name, timeMs),
+  submitLeaderboardScore: (name, score) =>
+    ipcRenderer.invoke('steam:submitLeaderboardScore', name, score),
   getLeaderboardData: (name) => ipcRenderer.invoke('steam:getLeaderboardData', name),
   openLeaderboardOverlay: () => ipcRenderer.invoke('steam:openLeaderboardOverlay'),
   setStat: (name, value) => ipcRenderer.invoke('steam:setStat', name, value),

@@ -146,9 +146,28 @@ function getPgsAchievementId(id: SteamAchievementId): string {
   return cachedPgsAchMap[id] || id;
 }
 
-function getPgsLeaderboardId(name: 'Solo Speedrun' | 'Co-op Speedrun'): string {
+export type LeaderboardName = 'Solo Speedrun' | 'Co-op Speedrun' | 'Solo All Runs';
+
+export function encodeSoloRunScore(levelsCleared: number, roomsCleared: number): number {
+  const lvls = Math.max(0, Math.floor(levelsCleared));
+  const rms = Math.max(0, Math.min(999, Math.floor(roomsCleared)));
+  return lvls * 1000 + rms;
+}
+
+export function decodeSoloRunScore(score: number): { levelsCleared: number; roomsCleared: number } {
+  const safe = Math.max(0, Math.floor(score));
+  return {
+    levelsCleared: Math.floor(safe / 1000),
+    roomsCleared: safe % 1000,
+  };
+}
+
+function getPgsLeaderboardId(name: LeaderboardName): string {
   if (name === 'Co-op Speedrun') {
     return import.meta.env.VITE_PGS_LB_COOP || '';
+  }
+  if (name === 'Solo All Runs') {
+    return import.meta.env.VITE_PGS_LB_SOLO_ALL_RUNS || '';
   }
   return import.meta.env.VITE_PGS_LB_SOLO || '';
 }
@@ -377,7 +396,28 @@ class SteamSystem {
     }
   }
 
-  public async getLeaderboardData(name: 'Solo Speedrun' | 'Co-op Speedrun'): Promise<{
+  public async submitSoloRunScore(levelsCleared: number, roomsCleared: number): Promise<void> {
+    const score = encodeSoloRunScore(levelsCleared, roomsCleared);
+    if (!Number.isFinite(score) || score <= 0) return;
+    if (isGooglePlayBuild()) {
+      const lbId = getPgsLeaderboardId('Solo All Runs');
+      if (!lbId) return;
+      try {
+        await playServices.submitLeaderboardTime({ leaderboardId: lbId, timeMs: score });
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if (!isSteamworksBuild()) return;
+    try {
+      await window.glimmerdeepDesktop?.submitLeaderboardScore('Solo All Runs', score);
+    } catch {
+      // ignore IPC errors
+    }
+  }
+
+  public async getLeaderboardData(name: LeaderboardName): Promise<{
     available: boolean;
     bestTimeMs: number | null;
     clears: number;
@@ -415,7 +455,7 @@ class SteamSystem {
     return { available: false, bestTimeMs: null, clears: 0, entries: [], appId: null };
   }
 
-  public async openLeaderboardOverlay(name?: 'Solo Speedrun' | 'Co-op Speedrun'): Promise<boolean> {
+  public async openLeaderboardOverlay(name?: LeaderboardName): Promise<boolean> {
     if (isGooglePlayBuild()) {
       try {
         const lbId = name ? getPgsLeaderboardId(name) : '';

@@ -23,6 +23,7 @@ interface GlimmerdeepDesktopBridge {
   getPlayerName: () => Promise<string | null>;
   unlockAchievement: (id: string) => Promise<boolean>;
   submitLeaderboardTime: (name: string, timeMs: number) => Promise<boolean>;
+  submitLeaderboardScore: (name: string, score: number) => Promise<boolean>;
   getLeaderboardData: (name: string) => Promise<LeaderboardData>;
   openLeaderboardOverlay: () => Promise<boolean>;
   setStat: (name: string, value: number) => Promise<boolean>;

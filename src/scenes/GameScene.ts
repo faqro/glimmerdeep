@@ -429,6 +429,8 @@ export class GameScene extends Phaser.Scene {
 
   private totalShardsCollected = 0;
   private totalEnemiesDefeated = 0;
+  private previousFloorsRoomsCleared = 0;
+  private soloRunScoreSubmitted = false;
   private runStartMs = 0;
   private usedCheatsInRun = false;
   private runFlags: RunAchievementFlags = {
@@ -485,6 +487,7 @@ export class GameScene extends Phaser.Scene {
     carryRunStartMs?: number;
     carryRunFlags?: RunAchievementFlags;
     carryUsedCheats?: boolean;
+    carryRoomsCleared?: number;
     restoreReconnect?: boolean;
     exitedTestRoom?: boolean;
     isTutorial?: boolean;
@@ -492,6 +495,9 @@ export class GameScene extends Phaser.Scene {
   }): void {
     this.levelIndex = data.levelIndex ?? 0;
     this.floorSeed = data.floorSeed ?? getDailySeed(this.levelIndex);
+    this.soloRunScoreSubmitted = false;
+    this.previousFloorsRoomsCleared =
+      data.resetRun || !data.carryPlayer ? 0 : (data.carryRoomsCleared ?? 0);
     this.runStartMs = data.resetRun || !data.carryRunStartMs ? Date.now() : data.carryRunStartMs;
     this.runFlags =
       data.resetRun || !data.carryRunFlags
@@ -814,6 +820,7 @@ export class GameScene extends Phaser.Scene {
     this.scene.launch('UIScene');
     this.ui = this.scene.get('UIScene') as UIScene;
     this.ui.setQuitHandler(() => {
+      this.submitSoloRunScoreIfEligible(false);
       net.disconnect();
       SoundSystem.stopBossEvilLaughLoop();
       SoundSystem.setMusicTrack('menu');
@@ -5734,6 +5741,30 @@ export class GameScene extends Phaser.Scene {
     this.ui.showToast(`Dropped ${item.name}`, '#b8a1ff');
   }
 
+  private countFloorClearedRooms(): number {
+    if (!this.floor?.rooms) return 0;
+    let count = 0;
+    for (const row of this.floor.rooms) {
+      for (const r of row) {
+        if (!r || !r.visited || !r.cleared) continue;
+        if ((r.type === 'puzzle' || r.type === 'secret') && !r.puzzleSolved) continue;
+        if (r.type === 'boss' && !r.bossDefeated) continue;
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private submitSoloRunScoreIfEligible(victory: boolean): void {
+    if (this.soloRunScoreSubmitted) return;
+    if (this.isTutorial || this.isTestRoom || this.usedCheatsInRun) return;
+    if (net.mode !== 'solo' || localCoopSession.active) return;
+    this.soloRunScoreSubmitted = true;
+    const levelsCleared = victory ? this.levelIndex + 1 : this.levelIndex;
+    const roomsCleared = this.previousFloorsRoomsCleared + this.countFloorClearedRooms();
+    void steamSystem.submitSoloRunScore(levelsCleared, roomsCleared);
+  }
+
   // Every room on the floor must have been visited and completed (enemies cleared, puzzles solved, boss defeated)
   private isFloorFullyCompleted(): boolean {
     for (const row of this.floor.rooms) {
@@ -5782,6 +5813,7 @@ export class GameScene extends Phaser.Scene {
         if (!this.usedCheatsInRun) {
           void steamSystem.submitSoloClearTime(elapsedMs);
         }
+        this.submitSoloRunScoreIfEligible(true);
       } else {
         void steamSystem.unlockAchievement('ACH_COOP_CHAMPION');
         if (!this.runFlags.skippedARoom) void steamSystem.unlockAchievement('ACH_COOP_FULL_CLEAR');
@@ -5820,6 +5852,7 @@ export class GameScene extends Phaser.Scene {
       carryRunStartMs: this.runStartMs,
       carryRunFlags: this.runFlags,
       carryUsedCheats: this.usedCheatsInRun,
+      carryRoomsCleared: this.previousFloorsRoomsCleared + this.countFloorClearedRooms(),
     });
   }
 
@@ -6074,6 +6107,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (net.mode === 'solo') {
+      this.submitSoloRunScoreIfEligible(false);
       this.scene.stop('UIScene');
       this.scene.start('GameOverScene', {
         victory: false,

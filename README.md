@@ -70,6 +70,7 @@ Configure these under **Settings → Secrets and variables → Actions → Secre
 | `PLAY_GAMES_APP_ID` | Numeric Google Play Games Services Project ID. |
 | `PGS_LB_SOLO` | Play Games Leaderboard ID for **Solo Speedrun**. |
 | `PGS_LB_COOP` | Play Games Leaderboard ID for **Co-op Speedrun**. |
+| `PGS_LB_SOLO_ALL_RUNS` | Play Games Leaderboard ID for **Solo All Runs** (numeric score: `levelsCleared * 1000 + roomsCleared`). |
 | `PGS_ACHIEVEMENT_MAP` | JSON object mapping each `ACH_*` ID to its Play Games Achievement ID (e.g. `{"ACH_FIRST_BLOOD":"CgkI...", ...}`). |
 
 ### Amazon Appstore (`android-release.yml`)
@@ -91,6 +92,7 @@ Configure these under **Settings → Secrets and variables → Actions → Varia
 | `PLAY_IAP_SKU` | `android-release.yml` | `glimmerdeep_expansion` | In-app product ID for the Expansion Pack on Google Play. |
 | `PLAY_MOBILE_TRACK` | `android-release.yml` | `internal` | Google Play release track for Mobile (`internal`, `alpha`, `beta`, `production`). |
 | `PLAY_TV_TRACK` | `android-release.yml` | `internal` | Google Play release track for Android TV (e.g. `internal` or your TV form-factor track). |
+| `DISABLE_GPLAY_UPLOAD` | `android-release.yml` | `false` | Set to `true` to skip the Google Play `fastlane supply` upload while still building downloadable Play Mobile & Android TV AAB artifacts (useful for your first manual upload). |
 | `AMAZON_IAP_SKU` | `android-release.yml` | `glimmerdeep_expansion` | In-app item SKU for the Expansion Pack on Amazon Appstore & Vega OS (falls back to `PLAY_IAP_SKU`). |
 | `DISABLE_AMAZON_UPLOAD` | `android-release.yml` | `false` | Set to `true` to skip the Amazon Appstore CLI upload while still building downloadable Fire & Fire TV APK artifacts (useful for your first manual upload). |
 
@@ -108,20 +110,22 @@ Set these via `wrangler secret put` or in the **Cloudflare Dashboard → Workers
 ### 2. Steamworks Partner Portal
 - **App & Depots**: Configure Windows, Linux, and macOS depots matching `STEAM_DEPOT_ID_*`.
 - **DLC**: Create the Expansion Pack DLC matching `STEAM_DLC_APP_ID`.
-- **Achievements**: Create the 19 `ACH_*` achievements (`ACH_FIRST_BLOOD`, `ACH_BOSS_SLAYER`, `ACH_FLOOR_3`, `ACH_FLOOR_6`, `ACH_EVERHEART_RESTORED`, `ACH_SOLO_CHAMPION`, `ACH_COOP_CHAMPION`, `ACH_HOARDER`, `ACH_LORE_SEEKER`, `ACH_ITEM_COLLECTOR`, `ACH_JOURNAL_MASTER`, `ACH_SECRET_ARSENAL`, `ACH_PERSISTENT`, `ACH_PINCUSHION`, `ACH_FRUGAL`, `ACH_COLD_HEARTED`, `ACH_PACIFIST`, `ACH_NO_HEAL`, `ACH_SPEEDRUNNER`).
-- **Stats**: Create integer stats `total_deaths`, `spike_stabs`, `solo_best_time_ms`, `solo_clears`, `mp_best_time_ms`, `mp_clears`.
-- **Leaderboards**: Create `Solo Speedrun` and `Co-op Speedrun` (sort: Ascending, display: Time / Milliseconds).
+- **Achievements**: Create the 21 `ACH_*` achievements (`ACH_FIRST_BLOOD`, `ACH_BOSS_SLAYER`, `ACH_FLOOR_3`, `ACH_FLOOR_6`, `ACH_EVERHEART_RESTORED`, `ACH_SOLO_CHAMPION`, `ACH_COOP_CHAMPION`, `ACH_HOARDER`, `ACH_LORE_SEEKER`, `ACH_ITEM_COLLECTOR`, `ACH_JOURNAL_MASTER`, `ACH_SECRET_ARSENAL`, `ACH_PERSISTENT`, `ACH_PINCUSHION`, `ACH_FRUGAL`, `ACH_COLD_HEARTED`, `ACH_PACIFIST`, `ACH_NO_HEAL`, `ACH_SPEEDRUNNER`, `ACH_SOLO_FULL_CLEAR`, `ACH_COOP_FULL_CLEAR`).
+- **Stats**: Create integer stats `total_deaths`, `spike_stabs`, `solo_best_time_ms`, `solo_clears`, `mp_best_time_ms`, `mp_clears`, `solo_best_run_score`, `solo_runs`.
+- **Leaderboards**:
+  - `Solo Speedrun` and `Co-op Speedrun` (sort: Ascending, display: Time / Milliseconds).
+  - `Solo All Runs` (sort: Descending, display: Numeric; score encoded as `levelsCleared * 1000 + roomsCleared`).
 - **Steam Cloud**: Enable Steam Cloud for the app (save file: `glimmerdeep_save_v1.json`).
 
 ### 3. Google Play Console & Google Cloud
 - **Package Name**: `com.orion.glimmerdeep` (shared by both Mobile and Android TV; TV uses `versionCode = run_number * 10 + 2` vs Mobile `run_number * 10 + 1`).
 - **Android TV Form Factor**: Enable **Android TV** under **Setup → Advanced settings → Form factors** and upload TV store listing assets.
-- **Initial Manual Upload**: Upload the first AAB manually in Play Console before `fastlane supply` can push automated updates.
+- **Initial Manual Upload**: Set `DISABLE_GPLAY_UPLOAD` to `true`, run a release (or workflow dispatch) to generate the `glimmerdeep-play-mobile-aab` and `glimmerdeep-play-tv-aab` artifacts, and upload the first AABs manually in Play Console. Afterward, remove `DISABLE_GPLAY_UPLOAD` (or set to `false`) so `fastlane supply` can push automated updates.
 - **In-App Product**: Create an active one-time managed product with ID **`glimmerdeep_expansion`** (or match `PLAY_IAP_SKU`).
 - **Play Games Services**:
   - Enable **Saved Games** in Play Games Services configuration (for cloud saves).
   - Link your Play App Signing / upload keystore SHA-1 & SHA-256 fingerprints.
-  - Create the 19 achievements and 2 leaderboards (`Time / Elapsed time` in ms, `Smaller is better`), publish Play Games changes, and copy the IDs into `PLAY_GAMES_APP_ID`, `PGS_LB_SOLO`, `PGS_LB_COOP`, and `PGS_ACHIEVEMENT_MAP`.
+  - Create the 21 achievements and 3 leaderboards (`Solo Speedrun` and `Co-op Speedrun` as `Time / Elapsed time` in ms, `Smaller is better`; `Solo All Runs` as `Numeric` integer with 0 decimal places, `Larger is better`, score = `levelsCleared * 1000 + roomsCleared`), publish Play Games changes, and copy the IDs into `PLAY_GAMES_APP_ID`, `PGS_LB_SOLO`, `PGS_LB_COOP`, `PGS_LB_SOLO_ALL_RUNS`, and `PGS_ACHIEVEMENT_MAP`.
 - **API Access**: Create a Google Cloud service account linked under **Setup → API access** with **Release manager** permissions for `com.orion.glimmerdeep`, and store its JSON key in `PLAY_SERVICE_ACCOUNT_JSON`.
 
 ### 4. Amazon Appstore Developer Console
