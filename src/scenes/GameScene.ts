@@ -7497,7 +7497,7 @@ export class GameScene extends Phaser.Scene {
           ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
           : this.input.activePointer.leftButtonDown()
       : isMobileMode()
-        ? mobileInput.dpadActive
+        ? mobileInput.dpadActive || (inputSystem.controlType === 'gamepad' && inputSystem.isActionHeld('attack'))
         : inputSystem.controlType === 'gamepad'
           ? inputSystem.isActionHeld('attack')
           : this.input.activePointer.leftButtonDown();
@@ -7807,7 +7807,7 @@ export class GameScene extends Phaser.Scene {
           ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
           : this.input.activePointer.leftButtonDown()
       : isMobileMode()
-        ? mobileInput.dpadActive
+        ? mobileInput.dpadActive || (inputSystem.controlType === 'gamepad' && inputSystem.isActionHeld('attack'))
         : inputSystem.controlType === 'gamepad'
           ? inputSystem.isActionHeld('attack')
           : this.input.activePointer.leftButtonDown();
@@ -7839,7 +7839,7 @@ export class GameScene extends Phaser.Scene {
           ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
           : this.input.activePointer.leftButtonDown()
       : isMobileMode()
-        ? mobileInput.dpadActive
+        ? mobileInput.dpadActive || (inputSystem.controlType === 'gamepad' && inputSystem.isActionHeld('attack'))
         : inputSystem.controlType === 'gamepad'
           ? inputSystem.isActionHeld('attack')
           : this.input.activePointer.leftButtonDown();

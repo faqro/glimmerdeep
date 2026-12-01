@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { isMobileMode } from './mobile/MobileInput';
+import { isMobileBuild } from './mobile/MobileInput';
 import { mountMobileShell } from './mobile/MobileShell';
 import { settingsSystem } from './systems/SettingsSystem';
 import { isAndroidTvBuild } from './utils/TvLayout';
@@ -18,7 +18,7 @@ import { SettingsScene } from './scenes/SettingsScene';
 import { SkinScene } from './scenes/SkinScene';
 import { UIScene } from './scenes/UIScene';
 
-if (isMobileMode()) {
+if (isMobileBuild()) {
   mountMobileShell();
   settingsSystem.applyCrtScanlines();
 }

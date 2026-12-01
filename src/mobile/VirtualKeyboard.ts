@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
-import { mobileInput, NavDir, VirtualButton } from './MobileInput';
+import { isMobileMode, mobileInput, NavDir, VirtualButton } from './MobileInput';
 
 export interface VirtualKeyboardOptions {
   title: string;
@@ -58,6 +58,7 @@ export class VirtualKeyboard {
   private domInputEl: HTMLElement | null = null;
   private domLogEl: HTMLElement | null = null;
   private domKeyButtons: HTMLButtonElement[][] = [];
+  private activeUseDom = false;
 
   public visible = false;
 
@@ -67,9 +68,8 @@ export class VirtualKeyboard {
     this.domRoot = typeof document !== 'undefined' ? document.getElementById('mc-keyboard') : null;
     if (this.domRoot) {
       this.buildDom();
-    } else {
-      this.build();
     }
+    this.build();
   }
 
   private buildDom(): void {
@@ -141,11 +141,17 @@ export class VirtualKeyboard {
       const cy = startY + rIdx * rowStep;
       const rowArr: typeof this.keyButtons[number] = [];
 
-      rowDefs.forEach((def) => {
+      rowDefs.forEach((def, cIdx) => {
         const kx = Math.round(cx + def.w / 2);
         const bg = this.scene.add.image(kx, cy, 'ui_btn').setDisplaySize(def.w, 20);
         const color = def.value === 'ENTER' ? 0x66ffd9 : def.value === 'BACK' || def.value === 'DEL' ? 0xf49ac1 : 0xffffff;
         const txt = addPixelText(this.scene, kx, cy, def.label, 8, color, 0.5, 0.5);
+        bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+          this.row = rIdx;
+          this.col = cIdx;
+          this.refreshFocus();
+          this.activateKey(def);
+        });
         this.container.add([bg, txt]);
         rowArr.push({ bg, txt, x: kx, y: cy, w: def.w, def });
         cx += def.w + 3;
@@ -164,8 +170,9 @@ export class VirtualKeyboard {
     this.row = 1;
     this.col = 0;
     this.visible = true;
+    this.activeUseDom = Boolean(this.domRoot && isMobileMode());
 
-    if (this.domRoot) {
+    if (this.activeUseDom && this.domRoot) {
       if (this.domTitleEl) this.domTitleEl.textContent = opts.title;
       this.domLogEl?.classList.toggle('mc-hidden', !opts.logLines);
       document.getElementById('mc-columns')?.classList.add('mc-hidden');
@@ -214,7 +221,7 @@ export class VirtualKeyboard {
 
   public close(): void {
     this.visible = false;
-    if (this.domRoot) {
+    if (this.activeUseDom && this.domRoot) {
       this.domRoot.classList.add('mc-hidden');
       document.getElementById('mc-columns')?.classList.remove('mc-hidden');
       const hud = mobileInput.getHudState();
@@ -225,6 +232,7 @@ export class VirtualKeyboard {
     } else {
       this.container.setVisible(false);
     }
+    this.activeUseDom = false;
     this.blinkTimer?.remove(false);
     this.blinkTimer = undefined;
   }
@@ -245,19 +253,19 @@ export class VirtualKeyboard {
       const len = KEY_ROWS[this.row].length;
       this.col = (this.col + 1) % len;
     } else if (dir === 'up') {
-      const targetX = this.domRoot
+      const targetX = this.activeUseDom
         ? this.col / Math.max(1, KEY_ROWS[this.row].length - 1)
         : this.keyButtons[this.row][this.col].x;
       this.row = (this.row - 1 + KEY_ROWS.length) % KEY_ROWS.length;
-      this.col = this.domRoot
+      this.col = this.activeUseDom
         ? Math.round(targetX * Math.max(1, KEY_ROWS[this.row].length - 1))
         : this.findClosestCol(this.row, targetX);
     } else if (dir === 'down') {
-      const targetX = this.domRoot
+      const targetX = this.activeUseDom
         ? this.col / Math.max(1, KEY_ROWS[this.row].length - 1)
         : this.keyButtons[this.row][this.col].x;
       this.row = (this.row + 1) % KEY_ROWS.length;
-      this.col = this.domRoot
+      this.col = this.activeUseDom
         ? Math.round(targetX * Math.max(1, KEY_ROWS[this.row].length - 1))
         : this.findClosestCol(this.row, targetX);
     }
@@ -350,7 +358,7 @@ export class VirtualKeyboard {
   private refreshDisplay(): void {
     const cursor = this.cursorBlink ? '_' : '';
     const text = `${this.value}${cursor}`;
-    if (this.domRoot) {
+    if (this.activeUseDom) {
       if (this.domInputEl) this.domInputEl.textContent = text;
     } else {
       this.valueTxt.setText(text);
@@ -358,7 +366,7 @@ export class VirtualKeyboard {
   }
 
   private refreshFocus(): void {
-    if (this.domRoot) {
+    if (this.activeUseDom) {
       this.domKeyButtons.forEach((rowArr, r) => {
         rowArr.forEach((el, c) => {
           el.classList.toggle('focused', r === this.row && c === this.col);

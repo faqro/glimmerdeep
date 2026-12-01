@@ -80,12 +80,10 @@ export class GameOverScene extends Phaser.Scene {
         btn.setTexture('ui_btn_hover');
         btnTxt.setTint(0xffe066);
       }
-      if (!isMobileMode()) {
-        btn.setInteractive({ useHandCursor: true });
-        btn.on('pointerover', () => btn.setTexture('ui_btn_hover'));
-        btn.on('pointerout', () => btn.setTexture('ui_btn'));
-        btn.on('pointerdown', goMenu);
-      }
+      btn.setInteractive({ useHandCursor: true });
+      btn.on('pointerover', () => btn.setTexture('ui_btn_hover'));
+      btn.on('pointerout', () => btn.setTexture('ui_btn'));
+      btn.on('pointerdown', goMenu);
       this.unsubBtn = inputSystem.onButton((b) => {
         if (b === 'e' || b === 'space' || b === 'esc') goMenu();
       });
@@ -116,12 +114,10 @@ export class GameOverScene extends Phaser.Scene {
       net.disconnect();
       this.scene.start('MenuScene');
     };
-    if (!isMobileMode()) {
-      menuBtn.setInteractive({ useHandCursor: true });
-      menuBtn.on('pointerover', () => menuBtn.setTexture('ui_btn_hover'));
-      menuBtn.on('pointerout', () => menuBtn.setTexture('ui_btn'));
-      menuBtn.on('pointerdown', onMenu);
-    }
+    menuBtn.setInteractive({ useHandCursor: true });
+    menuBtn.on('pointerover', () => menuBtn.setTexture('ui_btn_hover'));
+    menuBtn.on('pointerout', () => menuBtn.setTexture('ui_btn'));
+    menuBtn.on('pointerdown', onMenu);
 
     let playAgainReady = net.mode === 'host';
     const playAgainBtn = this.add
@@ -144,14 +140,12 @@ export class GameOverScene extends Phaser.Scene {
       this.scene.start('LobbyScene');
     };
 
-    if (!isMobileMode()) {
-      playAgainBtn.setInteractive({ useHandCursor: playAgainReady });
-      playAgainBtn.on('pointerover', () => {
-        if (playAgainReady) playAgainBtn.setTexture('ui_btn_hover');
-      });
-      playAgainBtn.on('pointerout', () => playAgainBtn.setTexture('ui_btn'));
-      playAgainBtn.on('pointerdown', onPlayAgain);
-    }
+    playAgainBtn.setInteractive({ useHandCursor: playAgainReady });
+    playAgainBtn.on('pointerover', () => {
+      if (playAgainReady) playAgainBtn.setTexture('ui_btn_hover');
+    });
+    playAgainBtn.on('pointerout', () => playAgainBtn.setTexture('ui_btn'));
+    playAgainBtn.on('pointerdown', onPlayAgain);
 
     let focusIdx = playAgainReady ? 1 : 0;
     const refreshFocus = () => {
@@ -188,7 +182,7 @@ export class GameOverScene extends Phaser.Scene {
     net.onPlayAgain = () => {
       playAgainReady = true;
       playAgainBtn.setAlpha(1);
-      if (!isMobileMode()) playAgainBtn.setInteractive({ useHandCursor: true });
+      playAgainBtn.setInteractive({ useHandCursor: true });
       playAgainTxt.setText('REJOIN PARTY').setTint(0xffffff);
       statusHint.setText('Host opened the party!').setTint(0x66ffd9);
       SoundSystem.playPickup();
@@ -199,7 +193,7 @@ export class GameOverScene extends Phaser.Scene {
       if (isLocalNewHost) {
         playAgainReady = true;
         playAgainBtn.setAlpha(1);
-        if (!isMobileMode()) playAgainBtn.setInteractive({ useHandCursor: true });
+        playAgainBtn.setInteractive({ useHandCursor: true });
         playAgainTxt.setText('PLAY AGAIN').setTint(0xffffff);
         statusHint.setText('You are now Host!').setTint(0xffe066);
         refreshFocus();

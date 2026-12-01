@@ -20,6 +20,7 @@ export interface GameSettings {
   hideUsernames: boolean;
   hideEnvironmentText: boolean;
   smartphoneControllers: boolean;
+  mobileControls: boolean;
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -36,6 +37,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   hideUsernames: false,
   hideEnvironmentText: false,
   smartphoneControllers: false,
+  mobileControls: true,
 };
 
 const PROFANITY_B64 =
@@ -116,6 +118,9 @@ class SettingsManager {
       if (typeof parsed.smartphoneControllers === 'boolean') {
         this.data.smartphoneControllers = parsed.smartphoneControllers;
       }
+      if (typeof parsed.mobileControls === 'boolean') {
+        this.data.mobileControls = parsed.mobileControls;
+      }
     } catch {
       // ignore storage errors
     }
@@ -182,9 +187,11 @@ class SettingsManager {
     let el = document.getElementById(id);
     const container = document.getElementById('game-container');
     const mode = this.data.crtScanlines;
-    // On mobile the overlay is confined to the game screen so it doesn't cover the touch controls,
-    // and the screen's rounded corners come from the mobile shell CSS regardless of CRT mode.
-    const mobileScreen = document.getElementById('mobile-shell') ? container : null;
+    // On mobile with bottom controls visible, the overlay is confined to the game screen so it
+    // doesn't cover the touch controls, and rounded corners come from the mobile shell CSS.
+    const shell = document.getElementById('mobile-shell');
+    const mobileScreen =
+      shell && !shell.classList.contains('mc-controls-disabled') ? container : null;
 
     if (mode === 'off') {
       if (el) el.remove();

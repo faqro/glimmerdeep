@@ -1,4 +1,4 @@
-import { isMobileMode, mobileInput, NavDir, VirtualButton } from '../mobile/MobileInput';
+import { isMobileBuild, isMobileMode, mobileInput, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { isAndroidTvBuild } from '../utils/TvLayout';
 import { steamSystem } from './SteamSystem';
 
@@ -169,7 +169,7 @@ interface PadState {
 }
 
 class InputSystem {
-  private _controlType: ControlType = isMobileMode() ? 'touch' : 'keyboard';
+  private _controlType: ControlType = isMobileBuild() ? 'touch' : 'keyboard';
   private _layoutIndex = 0;
   private _gamepadConnected = false;
   private _gamepadName = '';
@@ -394,7 +394,7 @@ class InputSystem {
       this._gamepadConnected = !!active;
       this._gamepadName = active?.id ?? '';
       if (!active && this._controlType === 'gamepad') {
-        this.setControlType(isMobileMode() ? 'touch' : 'keyboard');
+        this.setControlType(isMobileBuild() ? 'touch' : 'keyboard');
       }
     });
 

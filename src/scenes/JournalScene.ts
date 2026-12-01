@@ -125,21 +125,19 @@ export class JournalScene extends Phaser.Scene {
       this.scene.start('MenuScene');
     };
 
-    if (!isMobileMode()) {
-      this.prevBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onPrev);
-      this.nextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onNext);
-      this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
+    this.prevBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onPrev);
+    this.nextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onNext);
+    this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
 
-      if (!isAndroidTvBuild()) {
-        this.input.keyboard?.on('keydown-ESC', onBack);
-        this.input.keyboard?.on('keydown-LEFT', onPrev);
-        this.input.keyboard?.on('keydown-RIGHT', onNext);
-        this.input.keyboard?.on('keydown-TAB', (ev: KeyboardEvent) => {
-          ev.preventDefault();
-          this.mobileTabIdx = (this.mobileTabIdx + 1) % this.tabButtons.length;
-          this.selectCategory(this.tabButtons[this.mobileTabIdx].cat);
-        });
-      }
+    if (!isAndroidTvBuild()) {
+      this.input.keyboard?.on('keydown-ESC', onBack);
+      this.input.keyboard?.on('keydown-LEFT', onPrev);
+      this.input.keyboard?.on('keydown-RIGHT', onNext);
+      this.input.keyboard?.on('keydown-TAB', (ev: KeyboardEvent) => {
+        ev.preventDefault();
+        this.mobileTabIdx = (this.mobileTabIdx + 1) % this.tabButtons.length;
+        this.selectCategory(this.tabButtons[this.mobileTabIdx].cat);
+      });
     }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleMobileNav(dir));
@@ -316,13 +314,11 @@ export class JournalScene extends Phaser.Scene {
         applyRarityTextStyle(this, label, entry.rarity);
       }
 
-      if (!isMobileMode()) {
-        cardBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
-          SoundSystem.playSwing();
-          this.selectedIndex = globalIdx;
-          this.renderEntries();
-        });
-      }
+      cardBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+        SoundSystem.playSwing();
+        this.selectedIndex = globalIdx;
+        this.renderEntries();
+      });
 
       this.entryContainer.add([cardBg, icon, label]);
     });

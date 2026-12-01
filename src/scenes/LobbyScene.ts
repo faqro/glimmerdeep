@@ -57,9 +57,7 @@ export class LobbyScene extends Phaser.Scene {
         if (this.copyBtn.active) this.copyBtn.setText('[COPY]');
       });
     };
-    if (!isMobileMode()) {
-      this.copyBtn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onCopyAction);
-    }
+    this.copyBtn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onCopyAction);
 
     this.add.image(180, 142, 'ui_panel').setDisplaySize(308, 130);
 
@@ -90,9 +88,7 @@ export class LobbyScene extends Phaser.Scene {
       net.disconnect();
       this.scene.start('MenuScene');
     };
-    if (!isMobileMode()) {
-      this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onBackAction);
-    }
+    this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onBackAction);
 
     net.onLobbyUpdate = () => this.refreshPlayers();
     net.onPeerLeft = undefined;
@@ -132,16 +128,14 @@ export class LobbyScene extends Phaser.Scene {
 
     if (net.mode === 'client') {
       this.switchNetBtn = addPixelText(this, 180, 226, '', 8, 0x66ffd9, 0.5, 0.5);
-      if (!isMobileMode()) {
-        this.switchNetBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
-          const next = net.signalingBackend === 'nostr' ? 'mqtt' : 'nostr';
-          this.connectTimedOut = false;
-          net.reconnectClientWithBackend(next);
-          net.broadcastLobbySelf(this.isReady);
-          SoundSystem.playPickup();
-          this.refreshPlayers();
-        });
-      }
+      this.switchNetBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+        const next = net.signalingBackend === 'nostr' ? 'mqtt' : 'nostr';
+        this.connectTimedOut = false;
+        net.reconnectClientWithBackend(next);
+        net.broadcastLobbySelf(this.isReady);
+        SoundSystem.playPickup();
+        this.refreshPlayers();
+      });
 
       const initialBackend = net.signalingBackend;
       this.time.delayedCall(8000, () => {
@@ -195,9 +189,7 @@ export class LobbyScene extends Phaser.Scene {
         net.broadcastStart(seed, 0);
         this.scene.start('GameScene', { levelIndex: 0, floorSeed: seed, resetRun: true });
       };
-      if (!isMobileMode()) {
-        btn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onMainAction);
-      }
+      btn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onMainAction);
       this.startBtn = btn;
       this.actionBtn = btn;
       this.actionTxt = txt;
@@ -211,9 +203,7 @@ export class LobbyScene extends Phaser.Scene {
         net.broadcastLobbySelf(this.isReady);
         SoundSystem.playPickup();
       };
-      if (!isMobileMode()) {
-        readyBtn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onMainAction);
-      }
+      readyBtn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onMainAction);
       this.actionBtn = readyBtn;
       this.actionTxt = readyTxt;
       this.actionBtnGroup.push(readyBtn, readyTxt);

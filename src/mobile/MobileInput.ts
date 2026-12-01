@@ -1,3 +1,5 @@
+import { settingsSystem } from '../systems/SettingsSystem';
+
 export type NavDir = 'up' | 'down' | 'left' | 'right';
 export type VirtualButton = 'e' | 'space' | 'tab' | 'q' | 'esc' | 'prevSlot' | 'nextSlot' | 'chat';
 
@@ -30,12 +32,16 @@ export interface MobileHudState {
   statusEffects: MobileStatusBadge[];
 }
 
-export function isMobileMode(): boolean {
+export function isMobileBuild(): boolean {
   if (import.meta.env.VITE_MOBILE === 'true') return true;
   if (typeof window !== 'undefined') {
     return new URLSearchParams(window.location.search).get('mobile') === 'true';
   }
   return false;
+}
+
+export function isMobileMode(): boolean {
+  return isMobileBuild() && settingsSystem.current.mobileControls;
 }
 
 class MobileInputState {

@@ -101,19 +101,17 @@ export class SkinScene extends Phaser.Scene {
       this.scene.start('MenuScene');
     };
 
-    if (!isMobileMode()) {
-      this.prevBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onPrev);
-      this.nextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onNext);
-      this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
+    this.prevBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onPrev);
+    this.nextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onNext);
+    this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
 
-      if (!isAndroidTvBuild()) {
-        this.input.keyboard?.on('keydown-ESC', onBack);
-        this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left'));
-        this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right'));
-        this.input.keyboard?.on('keydown-UP', () => this.handleNav('up'));
-        this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down'));
-        this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(onPrev, onNext, onBack));
-      }
+    if (!isAndroidTvBuild()) {
+      this.input.keyboard?.on('keydown-ESC', onBack);
+      this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left'));
+      this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right'));
+      this.input.keyboard?.on('keydown-UP', () => this.handleNav('up'));
+      this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down'));
+      this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(onPrev, onNext, onBack));
     }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleNav(dir));
@@ -233,13 +231,11 @@ export class SkinScene extends Phaser.Scene {
       const sprite = this.add.sprite(cx, cy - 8, `player_${avatar.id}`, 0).setScale(1.65);
       const label = addPixelText(this, cx, cy + 16, avatar.label, 8, 0xffffff, 0.5, 0.5, 72);
 
-      if (!isMobileMode()) {
-        bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
-          this.focusArea = 'grid';
-          this.gridFocusIdx = idx;
-          this.selectSkin(avatar.id);
-        });
-      }
+      bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+        this.focusArea = 'grid';
+        this.gridFocusIdx = idx;
+        this.selectSkin(avatar.id);
+      });
 
       this.gridContainer.add([bg, sprite, label]);
       this.cards.push({ id: avatar.id, bg, sprite, label });

@@ -350,10 +350,8 @@ export class UIScene extends Phaser.Scene {
     const nextTxt = addPixelText(this, 258, 250, '>', 8, 0xffffff, 0.5, 0.5);
     this.spectateTxt = addPixelText(this, 180, 250, '', 8, 0xffe066, 0.5, 0.5, 130);
 
-    if (!isMobileMode()) {
-      this.spectatePrevBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.onSpectatePrev?.());
-      this.spectateNextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.onSpectateNext?.());
-    }
+    this.spectatePrevBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.onSpectatePrev?.());
+    this.spectateNextBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.onSpectateNext?.());
 
     this.spectateBar.add([bg, this.spectatePrevBtn, prevTxt, this.spectateNextBtn, nextTxt, this.spectateTxt]);
   }
@@ -525,7 +523,8 @@ export class UIScene extends Phaser.Scene {
 
   private buildMapOverlay(): void {
     this.mapOverlay = this.add.container(0, 0).setVisible(false).setDepth(50);
-    const dim = this.add.rectangle(180, 135, 360, 270, 0x0b0917, 0.72);
+    const dim = this.add.rectangle(180, 135, 360, 270, 0x0b0917, 0.72).setInteractive();
+    dim.on('pointerdown', () => this.closeMap());
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(260, 196);
     this.mapTitleTxt = addPixelText(this, 180, 50, '', 8, 0xf49ac1, 0.5, 0.5, 240);
     this.mapModTxt = addPixelText(this, 180, 64, '', 8, 0x66ffd9, 0.5, 0.5, 236);
@@ -560,12 +559,10 @@ export class UIScene extends Phaser.Scene {
     const mkBtn = (y: number, label: string, cb: () => void, includeInBase = true) => {
       const b = this.add.image(180, y, 'ui_btn').setDisplaySize(128, 20);
       const t = addPixelText(this, 180, y, label, 8, 0xffffff, 0.5, 0.5);
-      if (!isMobileMode()) {
-        b.setInteractive({ useHandCursor: true });
-        b.on('pointerover', () => b.setTexture('ui_btn_hover'));
-        b.on('pointerout', () => b.setTexture('ui_btn'));
-        b.on('pointerdown', cb);
-      }
+      b.setInteractive({ useHandCursor: true });
+      b.on('pointerover', () => b.setTexture('ui_btn_hover'));
+      b.on('pointerout', () => b.setTexture('ui_btn'));
+      b.on('pointerdown', cb);
       const entry = { bg: b, txt: t, action: cb };
       if (includeInBase) {
         this.basePauseButtons.push(entry);
@@ -582,9 +579,7 @@ export class UIScene extends Phaser.Scene {
       SoundSystem.muted = !SoundSystem.muted;
       muteTxt.setText(SoundSystem.muted ? 'AUDIO: OFF' : 'AUDIO: ON');
     };
-    if (!isMobileMode()) {
-      muteBtn.setInteractive({ useHandCursor: true }).on('pointerdown', toggleMute);
-    }
+    muteBtn.setInteractive({ useHandCursor: true }).on('pointerdown', toggleMute);
     const muteEntry = { bg: muteBtn, txt: muteTxt, action: toggleMute };
     this.basePauseButtons.push(muteEntry);
     this.pauseButtons.push(muteEntry);
@@ -810,7 +805,7 @@ export class UIScene extends Phaser.Scene {
       const priceColor = entry.sold ? 0x7e71b8 : shards >= entry.price ? 0x66ffd9 : 0xff5d8f;
       const priceTxt = addPixelText(this, cx, cy + 48, entry.sold ? 'SOLD' : `${entry.price} SHARDS`, 8, priceColor, 0.5, 0.5);
 
-      if (!entry.sold && !isMobileMode()) {
+      if (!entry.sold) {
         card.setInteractive({ useHandCursor: true });
         card.on('pointerdown', () => {
           this.onBuyCallback?.(i);
@@ -821,9 +816,7 @@ export class UIScene extends Phaser.Scene {
     });
 
     this.shopCloseTxt = addPixelText(this, 180, 222, '[CLOSE]', 8, 0xf49ac1, 0.5, 0.5);
-    if (!isMobileMode()) {
-      this.shopCloseTxt.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.closeShop());
-    }
+    this.shopCloseTxt.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.closeShop());
     this.shopFocusRing = this.add.rectangle(72, 134, 106, 134).setStrokeStyle(2, 0xffe066).setVisible(false);
     this.shopOverlay.add([this.shopCloseTxt, this.shopFocusRing]);
     this.shopOverlay.setVisible(true);

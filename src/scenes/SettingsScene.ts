@@ -3,7 +3,8 @@ import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { ALL_SELECTABLE_AVATARS, pickRandomPaletteId } from '../data/palettes';
 import { getSavedPetId } from '../data/pets';
-import { NavDir, VirtualButton } from '../mobile/MobileInput';
+import { isMobileBuild, NavDir, VirtualButton } from '../mobile/MobileInput';
+import { syncMobileShellControlsState } from '../mobile/MobileShell';
 import { getGamepadButtonTexture } from '../systems/ControlHints';
 import { GameAction, GamepadBrand, GamepadButtonId, inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
@@ -696,6 +697,21 @@ export class SettingsScene extends Phaser.Scene {
           net.setSignalingBackend(net.signalingBackend === 'nostr' ? 'mqtt' : 'nostr');
         },
       },
+      ...(isMobileBuild()
+        ? [
+            {
+              label: 'MOBILE CONTROLS',
+              getValue: () => (settingsSystem.current.mobileControls ? 'ON' : 'OFF'),
+              onChange: () => {
+                SoundSystem.playSwing();
+                settingsSystem.update({
+                  mobileControls: !settingsSystem.current.mobileControls,
+                });
+                syncMobileShellControlsState(this.scale);
+              },
+            } satisfies SettingOptionRow,
+          ]
+        : []),
       ...(isDesktopBuild() || isAndroidTvBuild()
         ? [
             {

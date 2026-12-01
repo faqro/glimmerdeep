@@ -1,4 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
+import Phaser from 'phaser';
+import { settingsSystem } from '../systems/SettingsSystem';
 import { initMobileControls } from './MobileControls';
 
 interface OrientationPlugin {
@@ -646,7 +648,63 @@ const MOBILE_CSS = `
     border-color: #ffe066;
     color: #ffe066;
   }
+
+  /* Disabled mobile controls: full-screen landscape game container */
+  #mobile-shell.mc-controls-disabled {
+    width: 100vw !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  #mobile-shell.mc-controls-disabled #game-container {
+    width: 100% !important;
+    height: 100% !important;
+    flex: 1 1 100% !important;
+    border-bottom: none !important;
+    border-radius: 0 !important;
+  }
+
+  #mobile-shell.mc-controls-disabled #mobile-controls {
+    display: none !important;
+  }
 `;
+
+export function syncMobileShellControlsState(scaleManager?: Phaser.Scale.ScaleManager): void {
+  const shell = document.getElementById('mobile-shell');
+  if (!shell) return;
+
+  const controlsEnabled = settingsSystem.current.mobileControls;
+  shell.classList.toggle('mc-controls-disabled', !controlsEnabled);
+  settingsSystem.applyCrtScanlines();
+
+  if (!controlsEnabled) {
+    void orientationPlugin.setLandscape().catch(() => {});
+    try {
+      const ori = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+      void ori?.lock?.('landscape')?.catch(() => {});
+    } catch {
+      // ignore unsupported orientation lock
+    }
+  } else if (!shell.classList.contains('mc-controller-landscape')) {
+    void orientationPlugin.setPortrait().catch(() => {});
+    try {
+      const ori = screen.orientation as unknown as { unlock?: () => void };
+      ori?.unlock?.();
+    } catch {
+      // ignore
+    }
+  }
+
+  const refreshLayout = () => {
+    scaleManager?.refresh();
+    window.dispatchEvent(new Event('resize'));
+  };
+  refreshLayout();
+  window.setTimeout(refreshLayout, 150);
+  window.setTimeout(refreshLayout, 350);
+}
 
 export function mountMobileShell(): void {
   if (!document.getElementById(MOBILE_STYLE_ID)) {
@@ -683,6 +741,8 @@ export function mountMobileShell(): void {
   if (!controlsRoot.hasChildNodes()) {
     initMobileControls(controlsRoot);
   }
+
+  syncMobileShellControlsState();
 }
 
 export function setControllerBannerStatus(text: string, color = '#66ffd9'): void {
@@ -757,6 +817,11 @@ export function exitControllerLandscapeMode(): void {
 
   const overlay = document.getElementById('phone-controller-overlay');
   overlay?.remove();
+
+  if (existingShell) {
+    syncMobileShellControlsState();
+    return;
+  }
 
   void orientationPlugin.setPortrait().catch(() => {});
   try {

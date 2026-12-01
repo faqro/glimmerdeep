@@ -4,7 +4,7 @@ import { addOutlinedPixelText, addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { ALL_SELECTABLE_AVATARS, pickRandomPaletteId } from '../data/palettes';
 import { getPetById, getSavedPetId } from '../data/pets';
-import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
+import { isMobileBuild, isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { VirtualKeyboard } from '../mobile/VirtualKeyboard';
 import { inputSystem, localCoopSession } from '../systems/InputSystem';
 import { JournalSystem } from '../systems/JournalSystem';
@@ -195,30 +195,28 @@ export class MenuScene extends Phaser.Scene {
     };
     this.skinsBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', openSkinBrowser);
     this.petsBtnBg.setInteractive({ useHandCursor: true }).on('pointerdown', openPetBrowser);
-    if (!isMobileMode()) {
-      this.skinsBtnBg.on('pointerover', () => {
-        this.hoveredBg = this.skinsBtnBg ?? null;
-        this.skinsBtnBg?.setTexture('ui_btn_hover');
-        this.skinsBtnTxt?.setTint(0xffe066);
-      });
-      this.skinsBtnBg.on('pointerout', () => {
-        if (this.hoveredBg === this.skinsBtnBg) this.hoveredBg = null;
-        this.skinsBtnBg?.setTexture('ui_btn');
-        this.skinsBtnTxt?.setTint(0x66ffd9);
-      });
-      this.petsBtnBg.on('pointerover', () => {
-        this.hoveredBg = this.petsBtnBg ?? null;
-        this.petsBtnBg?.setTexture('ui_btn_hover');
-        this.petsBtnTxt?.setTint(0xffe066);
-      });
-      this.petsBtnBg.on('pointerout', () => {
-        if (this.hoveredBg === this.petsBtnBg) this.hoveredBg = null;
-        this.petsBtnBg?.setTexture('ui_btn');
-        this.petsBtnTxt?.setTint(0x66ffd9);
-      });
-      this.previewSprite.setInteractive({ useHandCursor: true }).on('pointerdown', openSkinBrowser);
-      this.previewPetSprite.setInteractive({ useHandCursor: true }).on('pointerdown', openPetBrowser);
-    }
+    this.skinsBtnBg.on('pointerover', () => {
+      this.hoveredBg = this.skinsBtnBg ?? null;
+      this.skinsBtnBg?.setTexture('ui_btn_hover');
+      this.skinsBtnTxt?.setTint(0xffe066);
+    });
+    this.skinsBtnBg.on('pointerout', () => {
+      if (this.hoveredBg === this.skinsBtnBg) this.hoveredBg = null;
+      this.skinsBtnBg?.setTexture('ui_btn');
+      this.skinsBtnTxt?.setTint(0x66ffd9);
+    });
+    this.petsBtnBg.on('pointerover', () => {
+      this.hoveredBg = this.petsBtnBg ?? null;
+      this.petsBtnBg?.setTexture('ui_btn_hover');
+      this.petsBtnTxt?.setTint(0xffe066);
+    });
+    this.petsBtnBg.on('pointerout', () => {
+      if (this.hoveredBg === this.petsBtnBg) this.hoveredBg = null;
+      this.petsBtnBg?.setTexture('ui_btn');
+      this.petsBtnTxt?.setTint(0x66ffd9);
+    });
+    this.previewSprite.setInteractive({ useHandCursor: true }).on('pointerdown', openSkinBrowser);
+    this.previewPetSprite.setInteractive({ useHandCursor: true }).on('pointerdown', openPetBrowser);
 
     try {
       const savedAvatar = localStorage.getItem(AVATAR_STORAGE_KEY);
@@ -248,10 +246,36 @@ export class MenuScene extends Phaser.Scene {
       .setVisible(!isSteam);
     this.nameText = addPixelText(this, 96, 191, this.playerName, 8, isSteam ? 0x66ffd9 : 0xffffff, 0.5, 0.5);
 
-    if (!isMobileMode() && !isSteam) {
+    if (!isSteam) {
       this.nameBoxBg.setInteractive({ useHandCursor: true });
-      this.nameBoxBg.on('pointerdown', () => {
+      this.nameBoxBg.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
         if (this.joinModal.visible) return;
+        if (isMobileBuild() || pointer.wasTouch) {
+          SoundSystem.playSwing();
+          this.activeField = 'none';
+          this.virtualKeyboard?.open({
+            title: 'ENTER USERNAME',
+            initialValue: this.playerName,
+            maxLength: 12,
+            uppercaseOnly: false,
+            allowSymbols: true,
+            onChange: (val) => {
+              this.playerName = val;
+              this.saveUsername();
+              this.refreshTextboxes();
+            },
+            onEnter: (val) => {
+              this.playerName = val.trim() || 'Wanderer';
+              this.saveUsername();
+              this.refreshTextboxes();
+              this.refreshMobileFocus();
+            },
+            onCancel: () => {
+              this.refreshMobileFocus();
+            },
+          });
+          return;
+        }
         this.activeField = 'name';
         SoundSystem.playSwing();
         this.refreshTextboxes();
@@ -477,8 +501,7 @@ export class MenuScene extends Phaser.Scene {
 
   private buildJoinModal(): void {
     this.joinModal = this.add.container(0, 0).setVisible(false).setDepth(30);
-    const dim = this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917, 0.78);
-    if (!isMobileMode()) dim.setInteractive();
+    const dim = this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917, 0.78).setInteractive();
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(210, 114);
     const title = addPixelText(this, 180, 96, 'ENTER INVITE CODE', 8, 0xf49ac1, 0.5, 0.5);
 
@@ -491,23 +514,49 @@ export class MenuScene extends Phaser.Scene {
     this.cancelBtnBg = this.add.image(228, 164, 'ui_btn').setDisplaySize(82, 20);
     this.cancelBtnTxt = addPixelText(this, 228, 164, 'CANCEL', 8, 0xffffff, 0.5, 0.5);
 
-    if (!isMobileMode()) {
-      this.codeBoxBg.setInteractive({ useHandCursor: true });
-      this.codeBoxBg.on('pointerdown', () => {
-        this.activeField = 'code';
-        this.refreshTextboxes();
-      });
+    this.codeBoxBg.setInteractive({ useHandCursor: true });
+    this.codeBoxBg.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (isMobileBuild() || pointer.wasTouch) {
+        SoundSystem.playSwing();
+        this.virtualKeyboard?.open({
+          title: 'ENTER INVITE CODE',
+          initialValue: this.joinCode,
+          maxLength: 6,
+          uppercaseOnly: true,
+          allowSymbols: false,
+          onChange: (val) => {
+            this.joinCode = val.toUpperCase();
+            this.refreshTextboxes();
+          },
+          onEnter: (val) => {
+            this.joinCode = val.trim().toUpperCase();
+            this.refreshTextboxes();
+            if (this.joinCode.length === 4 || /^\d{6}$/.test(this.joinCode)) {
+              this.submitJoinCode();
+            } else {
+              this.modalFocusIndex = 1;
+              this.refreshMobileFocus();
+            }
+          },
+          onCancel: () => {
+            this.refreshMobileFocus();
+          },
+        });
+        return;
+      }
+      this.activeField = 'code';
+      this.refreshTextboxes();
+    });
 
-      this.joinBtnBg.setInteractive({ useHandCursor: true });
-      this.joinBtnBg.on('pointerover', () => this.joinBtnBg.setTexture('ui_btn_hover'));
-      this.joinBtnBg.on('pointerout', () => this.joinBtnBg.setTexture('ui_btn'));
-      this.joinBtnBg.on('pointerdown', () => this.submitJoinCode());
+    this.joinBtnBg.setInteractive({ useHandCursor: true });
+    this.joinBtnBg.on('pointerover', () => this.joinBtnBg.setTexture('ui_btn_hover'));
+    this.joinBtnBg.on('pointerout', () => this.joinBtnBg.setTexture('ui_btn'));
+    this.joinBtnBg.on('pointerdown', () => this.submitJoinCode());
 
-      this.cancelBtnBg.setInteractive({ useHandCursor: true });
-      this.cancelBtnBg.on('pointerover', () => this.cancelBtnBg.setTexture('ui_btn_hover'));
-      this.cancelBtnBg.on('pointerout', () => this.cancelBtnBg.setTexture('ui_btn'));
-      this.cancelBtnBg.on('pointerdown', () => this.closeJoinModal());
-    }
+    this.cancelBtnBg.setInteractive({ useHandCursor: true });
+    this.cancelBtnBg.on('pointerover', () => this.cancelBtnBg.setTexture('ui_btn_hover'));
+    this.cancelBtnBg.on('pointerout', () => this.cancelBtnBg.setTexture('ui_btn'));
+    this.cancelBtnBg.on('pointerdown', () => this.closeJoinModal());
 
     this.joinModal.add([
       dim,
@@ -603,20 +652,18 @@ export class MenuScene extends Phaser.Scene {
     const txt = addPixelText(this, x, y, label, 8, 0xffffff, 0.5, 0.5);
     this.menuButtons.push({ bg, txt, onClick });
 
-    if (!isMobileMode()) {
-      bg.setInteractive({ useHandCursor: true });
-      bg.on('pointerover', () => {
-        this.hoveredBg = bg;
-        bg.setTexture('ui_btn_hover');
-        txt.setTint(0xffe066);
-      });
-      bg.on('pointerout', () => {
-        if (this.hoveredBg === bg) this.hoveredBg = null;
-        bg.setTexture('ui_btn');
-        txt.setTint(0xffffff);
-      });
-      bg.on('pointerdown', onClick);
-    }
+    bg.setInteractive({ useHandCursor: true });
+    bg.on('pointerover', () => {
+      this.hoveredBg = bg;
+      bg.setTexture('ui_btn_hover');
+      txt.setTint(0xffe066);
+    });
+    bg.on('pointerout', () => {
+      if (this.hoveredBg === bg) this.hoveredBg = null;
+      bg.setTexture('ui_btn');
+      txt.setTint(0xffffff);
+    });
+    bg.on('pointerdown', onClick);
   }
 
   private getBottomHintText(): string {
@@ -630,7 +677,9 @@ export class MenuScene extends Phaser.Scene {
       return 'D-Pad: Navigate | OK: Select | Back: Return';
     }
     if (inputSystem.controlType === 'touch') {
-      return 'Stick/D-Pad: Navigate | E/Space: Select';
+      return isMobileMode()
+        ? 'Tap or Stick/D-Pad: Navigate | E/Space: Select'
+        : 'Tap to Navigate | Connect a Gamepad to Play';
     }
     return 'WASD Move | Mouse Aim/Attack | Space Dodge | E Interact | Tab Map';
   }

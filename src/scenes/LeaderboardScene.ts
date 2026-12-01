@@ -110,21 +110,19 @@ export class LeaderboardScene extends Phaser.Scene {
       this.scene.start('MenuScene');
     };
 
-    if (!isMobileMode()) {
-      this.soloTabBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => selectTab('Solo Speedrun'));
-      this.coopTabBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => selectTab('Co-op Speedrun'));
-      this.allRunsTabBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => selectTab('Solo All Runs'));
-      this.steamBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onOpenSteam);
-      this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
+    this.soloTabBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => selectTab('Solo Speedrun'));
+    this.coopTabBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => selectTab('Co-op Speedrun'));
+    this.allRunsTabBg.setInteractive({ useHandCursor: true }).on('pointerdown', () => selectTab('Solo All Runs'));
+    this.steamBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onOpenSteam);
+    this.backBtn.setInteractive({ useHandCursor: true }).on('pointerdown', onBack);
 
-      if (!isAndroidTvBuild()) {
-        this.input.keyboard?.on('keydown-ESC', onBack);
-        this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left', selectTab));
-        this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right', selectTab));
-        this.input.keyboard?.on('keydown-UP', () => this.handleNav('up', selectTab));
-        this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down', selectTab));
-        this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(selectTab, onOpenSteam, onBack));
-      }
+    if (!isAndroidTvBuild()) {
+      this.input.keyboard?.on('keydown-ESC', onBack);
+      this.input.keyboard?.on('keydown-LEFT', () => this.handleNav('left', selectTab));
+      this.input.keyboard?.on('keydown-RIGHT', () => this.handleNav('right', selectTab));
+      this.input.keyboard?.on('keydown-UP', () => this.handleNav('up', selectTab));
+      this.input.keyboard?.on('keydown-DOWN', () => this.handleNav('down', selectTab));
+      this.input.keyboard?.on('keydown-ENTER', () => this.activateFocused(selectTab, onOpenSteam, onBack));
     }
 
     this.unsubNav = inputSystem.onNav((dir) => this.handleNav(dir, selectTab));
