@@ -3,6 +3,8 @@ import { ActiveStatusEffect, StatusEffectId } from '../types/game';
 
 export class StatusEffectManager {
   static addEffect(effects: ActiveStatusEffect[], id: StatusEffectId, durationMs: number): void {
+    // Giant players can't catch fire
+    if (id === 'burning' && this.has(effects, 'giant')) return;
     const meta = STATUS_EFFECTS[id];
     const existing = effects.find((e) => e.id === id);
     if (existing) {

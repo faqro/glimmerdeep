@@ -19,7 +19,9 @@ export type SteamAchievementId =
   | 'ACH_COLD_HEARTED'
   | 'ACH_PACIFIST'
   | 'ACH_NO_HEAL'
-  | 'ACH_SPEEDRUNNER';
+  | 'ACH_SPEEDRUNNER'
+  | 'ACH_SOLO_FULL_CLEAR'
+  | 'ACH_COOP_FULL_CLEAR';
 
 const DEATH_COUNT_KEY = 'glimmerdeep_total_deaths';
 const SPIKE_STAB_COUNT_KEY = 'glimmerdeep_spike_stabs';

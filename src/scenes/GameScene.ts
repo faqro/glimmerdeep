@@ -208,6 +208,7 @@ interface RunAchievementFlags {
   revivedAnyone: boolean;
   hurtAnyEnemy: boolean;
   healedAtAll: boolean;
+  skippedARoom: boolean;
 }
 
 interface LocalPlayerActor {
@@ -435,6 +436,7 @@ export class GameScene extends Phaser.Scene {
     revivedAnyone: false,
     hurtAnyEnemy: false,
     healedAtAll: false,
+    skippedARoom: false,
   };
   private netSyncTimerMs = 0;
   private worldSyncTimerMs = 0;
@@ -493,8 +495,8 @@ export class GameScene extends Phaser.Scene {
     this.runStartMs = data.resetRun || !data.carryRunStartMs ? Date.now() : data.carryRunStartMs;
     this.runFlags =
       data.resetRun || !data.carryRunFlags
-        ? { boughtAnything: false, revivedAnyone: false, hurtAnyEnemy: false, healedAtAll: false }
-        : { ...data.carryRunFlags };
+        ? { boughtAnything: false, revivedAnyone: false, hurtAnyEnemy: false, healedAtAll: false, skippedARoom: false }
+        : { ...data.carryRunFlags, skippedARoom: data.carryRunFlags.skippedARoom ?? false };
     if (!data.isTutorial) {
       if (this.levelIndex >= 2) void steamSystem.unlockAchievement('ACH_FLOOR_3');
       if (this.levelIndex >= 5) void steamSystem.unlockAchievement('ACH_FLOOR_6');
@@ -5732,6 +5734,19 @@ export class GameScene extends Phaser.Scene {
     this.ui.showToast(`Dropped ${item.name}`, '#b8a1ff');
   }
 
+  // Every room on the floor must have been visited and completed (enemies cleared, puzzles solved, boss defeated)
+  private isFloorFullyCompleted(): boolean {
+    for (const row of this.floor.rooms) {
+      for (const r of row) {
+        if (!r) continue;
+        if (!r.visited || !r.cleared) return false;
+        if ((r.type === 'puzzle' || r.type === 'secret') && !r.puzzleSolved) return false;
+        if (r.type === 'boss' && !r.bossDefeated) return false;
+      }
+    }
+    return true;
+  }
+
   private tryAdvanceLevel(forceAdminSkip = false): void {
     if (this.transitioningLevel) return;
     if (net.mode === 'client' && !forceAdminSkip) {
@@ -5751,21 +5766,25 @@ export class GameScene extends Phaser.Scene {
     this.transitioningLevel = true;
     SoundSystem.playUnlock();
 
+    if (!this.isFloorFullyCompleted()) this.runFlags.skippedARoom = true;
+
     if (this.levelIndex >= 6) {
       const elapsedMs = Math.max(1, Date.now() - this.runStartMs);
       void steamSystem.unlockAchievement('ACH_EVERHEART_RESTORED');
-      if (elapsedMs < 600_000) void steamSystem.unlockAchievement('ACH_SPEEDRUNNER');
+      if (elapsedMs < 1_800_000) void steamSystem.unlockAchievement('ACH_SPEEDRUNNER');
       if (!this.runFlags.boughtAnything) void steamSystem.unlockAchievement('ACH_FRUGAL');
       if (!this.runFlags.hurtAnyEnemy) void steamSystem.unlockAchievement('ACH_PACIFIST');
       if (!this.runFlags.healedAtAll) void steamSystem.unlockAchievement('ACH_NO_HEAL');
 
       if (net.mode === 'solo' && !localCoopSession.active) {
         void steamSystem.unlockAchievement('ACH_SOLO_CHAMPION');
+        if (!this.runFlags.skippedARoom) void steamSystem.unlockAchievement('ACH_SOLO_FULL_CLEAR');
         if (!this.usedCheatsInRun) {
           void steamSystem.submitSoloClearTime(elapsedMs);
         }
       } else {
         void steamSystem.unlockAchievement('ACH_COOP_CHAMPION');
+        if (!this.runFlags.skippedARoom) void steamSystem.unlockAchievement('ACH_COOP_FULL_CLEAR');
         if (!this.usedCheatsInRun) {
           void steamSystem.submitCoopClearTime(elapsedMs);
         }
@@ -5928,9 +5947,11 @@ export class GameScene extends Phaser.Scene {
       }));
   }
 
-  private damagePlayer(rawDmg: number): void {
+  // fromBurn: the tick of a burn that started before the Titan Shroom; all other damage is ignored while giant
+  private damagePlayer(rawDmg: number, fromBurn = false): void {
     if (this.playerState.name === 'ADMIN' || net.localName === 'ADMIN') return;
     if (this.invulnMs > 0 || this.dodgeMs > 0 || this.playerState.downed) return;
+    if (!fromBurn && StatusEffectManager.has(this.playerState.statusEffects, 'giant')) return;
 
     const coreIdx = hasArtifact(this.playerState.inventory, 'everheart_core');
     if (coreIdx !== -1) {
@@ -6658,7 +6679,7 @@ export class GameScene extends Phaser.Scene {
       this.statusTickMs = 0;
       if (StatusEffectManager.has(this.playerState.statusEffects, 'burning')) {
         this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0xff6b35, 3);
-        this.damagePlayer(1);
+        this.damagePlayer(1, true);
       }
       if (StatusEffectManager.has(this.playerState.statusEffects, 'poisoned')) {
         this.damagePlayer(1);
@@ -6749,6 +6770,12 @@ export class GameScene extends Phaser.Scene {
       }
       this.updateSpectatorView();
       return;
+    }
+
+    // Giants can't be grabbed or thrown (any grab already in effect is released)
+    if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) {
+      this.nyarGrabbedMs = 0;
+      this.nyarThrowMs = 0;
     }
 
     if (this.nyarGrabbedMs > 0) {
@@ -6881,7 +6908,9 @@ export class GameScene extends Phaser.Scene {
     // Dodge input (also allows escaping when pinned by a spike trap)
 
     if (this.spikePinnedMs > 0) {
-      if (wantDodge && this.dodgeMs <= 0 && this.playerState.stamina >= 1) {
+      if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) {
+        this.spikePinnedMs = 0;
+      } else if (wantDodge && this.dodgeMs <= 0 && this.playerState.stamina >= 1) {
         this.spikePinnedMs = 0;
       } else {
         this.spikePinnedMs = Math.max(0, this.spikePinnedMs - delta);
@@ -9620,6 +9649,7 @@ export class GameScene extends Phaser.Scene {
       const tipY = by + Math.sin(this.nyarArmAngle) * this.nyarArmLength;
       if (
         !this.playerState.downed &&
+        !StatusEffectManager.has(this.playerState.statusEffects, 'giant') &&
         Phaser.Math.Distance.Between(tipX, tipY, this.playerSprite.x, this.playerSprite.y) < 15
       ) {
         this.nyarArmState = 'holding';
@@ -9630,11 +9660,12 @@ export class GameScene extends Phaser.Scene {
       }
     } else if (this.nyarArmState === 'holding') {
       if (this.nyarGrabbedMs <= 0 || this.playerState.downed) {
-        // Throw the player away
+        // Throw the player away (giants are released instead)
         const throwA = this.nyarArmAngle;
+        const giantReleased = StatusEffectManager.has(this.playerState.statusEffects, 'giant');
         this.nyarThrowVx = Math.cos(throwA) * 230;
         this.nyarThrowVy = Math.sin(throwA) * 230;
-        this.nyarThrowMs = 360;
+        this.nyarThrowMs = giantReleased ? 0 : 360;
         this.damagePlayer(2);
         this.cameras.main.shake(180, 0.012);
         this.nyarArmState = 'recoiling';
@@ -11098,7 +11129,9 @@ export class GameScene extends Phaser.Scene {
           if (lp.state.downed) continue;
           if (Phaser.Math.Distance.Between(lp.sprite.x, lp.sprite.y, h.x, h.y) < h.radius) {
             const existingBurn = lp.state.statusEffects.find((e) => e.id === 'burning');
-            if (existingBurn) {
+            if (StatusEffectManager.has(lp.state.statusEffects, 'giant')) {
+              // Giants neither ignite nor refresh an existing burn
+            } else if (existingBurn) {
               existingBurn.remainingMs = 3000;
             } else {
               StatusEffectManager.addEffect(lp.state.statusEffects, 'burning', 3000);
@@ -11112,7 +11145,9 @@ export class GameScene extends Phaser.Scene {
       } else if (!this.playerState.downed && Phaser.Math.Distance.Between(px, py, h.x, h.y) < h.radius) {
         // Reset burning to 3 seconds every time player touches lava/hazard
         const existingBurn = this.playerState.statusEffects.find((e) => e.id === 'burning');
-        if (existingBurn) {
+        if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) {
+          // Giants neither ignite nor refresh an existing burn
+        } else if (existingBurn) {
           existingBurn.remainingMs = 3000;
         } else {
           StatusEffectManager.addEffect(this.playerState.statusEffects, 'burning', 3000);
@@ -11145,18 +11180,18 @@ export class GameScene extends Phaser.Scene {
       const onGrate = onGrateLocal.length > 0 || onGrateSingle;
 
       const stabPlayersOnGrate = (pinDuration: number) => {
-        if (localCoopSession.active && this.localPlayers.length > 0) {
-          for (const lp of onGrateLocal) {
-            this.withLocalPlayer(lp, () => {
-              this.spikePinnedMs = Math.max(this.spikePinnedMs, pinDuration);
-              this.dodgeMs = 0;
-              this.damagePlayer(1);
-            });
-          }
-        } else if (onGrateSingle) {
+        const pinAndStab = () => {
+          if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) return;
           this.spikePinnedMs = Math.max(this.spikePinnedMs, pinDuration);
           this.dodgeMs = 0;
           this.damagePlayer(1);
+        };
+        if (localCoopSession.active && this.localPlayers.length > 0) {
+          for (const lp of onGrateLocal) {
+            this.withLocalPlayer(lp, pinAndStab);
+          }
+        } else if (onGrateSingle) {
+          pinAndStab();
         }
         if (!this.usedCheatsInRun) steamSystem.recordSpikeStab();
         this.ui.showToast('Stabbed by spikes!', '#ff5d8f');
