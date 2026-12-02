@@ -16,8 +16,8 @@ export class LobbyScene extends Phaser.Scene {
   private startBtn?: Phaser.GameObjects.Image;
 
   private copyBtn!: Phaser.GameObjects.BitmapText;
-  private backBtn!: Phaser.GameObjects.Image;
-  private backTxt!: Phaser.GameObjects.BitmapText;
+  private backBtn?: Phaser.GameObjects.Image;
+  private backTxt?: Phaser.GameObjects.BitmapText;
   private actionBtn?: Phaser.GameObjects.Image;
   private actionTxt?: Phaser.GameObjects.BitmapText;
   private onCopyAction!: () => void;
@@ -41,6 +41,11 @@ export class LobbyScene extends Phaser.Scene {
     this.connectTimedOut = false;
     this.triedAlternateBackend = false;
     this.switchNetBtn = undefined;
+    // The scene instance is reused across visits: drop references to the previous visit's destroyed objects
+    this.backBtn = undefined;
+    this.backTxt = undefined;
+    this.playerRows = [];
+    this.actionBtnGroup = [];
     this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
 
     addPixelText(this, 180, 24, 'CO-OP LOBBY', 16, 0xf49ac1, 0.5, 0.5);
