@@ -3,15 +3,18 @@
 16-bit top-down cozy dungeon roguelike built with Phaser, TypeScript, Vite, Electron, and Capacitor.
 
 Available on:
-- [Windows](https://github.com/faqro/glimmerdeep/releases/latest)
-- [Android](https://github.com/faqro/glimmerdeep/releases/latest)
-- [Web/PWA](https://faqro.github.io/glimmerdeep)
-- [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (i was bored)
+- [Windows](https://github.com/faqro/glimmerdeep/releases/latest) (Solo/Online/Local)
+- [Android](https://github.com/faqro/glimmerdeep/releases/latest) (Solo/Online)
+- [Web/PWA](https://faqro.github.io/glimmerdeep) (Solo/Online)
+- [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (Solo)
+- [Nintendo 3DS](https://github.com/faqro/glimmerdeep-3ds/releases/latest) (Solo/Online)
 
 Coming soon:
-- [Steam](https://store.steampowered.com/app/1715140) (Windows/Linux/macOS)
-- [Google Play Store](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Android/Android TV)
-- Fire OS (Mobile/Fire TV)
+- [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
+- [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
+- [Fire OS (Mobile/Fire TV)]() (Solo/Online, Local for Fire TV)
+- Wii (Solo/Online/Local)
+- PS Vita (Solo/Online)
 
 ## Local Development
 
