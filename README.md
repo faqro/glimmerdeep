@@ -16,6 +16,12 @@ Coming soon:
 - [Fire OS (Mobile/Fire TV)]() (Solo/Online, Local for Fire TV)
 - KaiOS 3.0 (KaiStore, packaged app built by `kaios-release.yml`) (Solo/Online)
 - PS Vita (Solo/Online)
+- Microsoft Store (Solo/Online)
+
+In consideration:
+- PS3 (Solo/Online/Local)
+- PSP (Solo)
+- Wii U (Solo/Online/Local)
 
 ## Local Development
 
