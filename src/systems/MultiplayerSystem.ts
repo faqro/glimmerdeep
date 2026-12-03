@@ -110,6 +110,44 @@ export interface NetAttackEvent {
   y: number;
   angle: number;
   weaponId: string;
+  // Item effects (weaponId = the consumable's id): a second point (blink / grapple / swap / chaos bolt) and the chaos dice roll
+  tx?: number;
+  ty?: number;
+  roll?: number;
+}
+
+// Remaining durations (ms) of the status effects on an enemy; omitted when not active
+export interface NetEnemyStatus {
+  slowedMs?: number;
+  burningMs?: number;
+  frostSlowMs?: number;
+  windSlowMs?: number;
+  frozenMs?: number;
+  bubbledMs?: number;
+}
+
+export type NetRoomEnemy = {
+  uid: string;
+  x: number;
+  y: number;
+  vx?: number;
+  vy?: number;
+  hp: number;
+  alive: boolean;
+  // Current multiply tint of the simulating peer's sprite (attack wind-ups, telegraphs, elites, status colours); omitted when untinted
+  tn?: number;
+} & NetEnemyStatus;
+
+// What only the peer simulating a room can see of the enemies' attacks: the bosses' beams, arms, thorns and shockwaves and the slime puddles
+export interface NetBossFx {
+  // Clockwork Witch laser: 1 telegraph, 2 sweeping; angle; end point of the sweep
+  w?: { s: number; a: number; ex: number; ey: number };
+  // Withered Everheart: thorns [x, y, timerMs, erupted], shockwave rings [x, y, radius], life-drain tether toward (tx, ty)
+  h?: { th: number[][]; pu: number[][]; te: number; tx: number; ty: number };
+  // Nyarlathotep: arm state (0 idle, 1 extending, 2 holding, 3 recoiling), angle, length; beam state (0 idle, 1 telegraph, 2 sweeping), angle, end point
+  n?: { as: number; aa: number; al: number; bs: number; ba: number; ex: number; ey: number };
+  // Slime puddles [x, y, fromEnemy, lifeMs]
+  sp?: number[][];
 }
 
 export interface NetInteractEvent {
@@ -132,7 +170,8 @@ export interface NetInteractEvent {
     | 'enemy_hit'
     | 'pillar_use'
     | 'boss_summon'
-    | 'game_over';
+    | 'game_over'
+    | 'enemy_move';
   targetId?: string;
   lootKind?: 'shard' | 'item' | 'heart' | 'chest';
   amount?: number;
@@ -140,6 +179,7 @@ export interface NetInteractEvent {
   uses?: number;
   x?: number;
   y?: number;
+  status?: NetEnemyStatus;
 }
 
 export interface SyncedProjectile {
@@ -159,6 +199,7 @@ export interface SyncedProjectile {
   scale?: number;
   spinSpeed?: number;
   rotateToVelocity?: boolean;
+  starBomb?: boolean;
 }
 
 export interface NetRoomSync {
@@ -167,8 +208,9 @@ export interface NetRoomSync {
   cleared: boolean;
   doorsLocked: boolean;
   bossDefeated?: boolean;
-  enemies: Array<{ uid: string; x: number; y: number; vx?: number; vy?: number; hp: number; alive: boolean }>;
+  enemies: NetRoomEnemy[];
   projectiles: SyncedProjectile[];
+  fx?: NetBossFx;
 }
 
 export interface NetWorldSync {

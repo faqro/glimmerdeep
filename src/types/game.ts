@@ -1,3 +1,5 @@
+import type { SyncedProjectile } from '../systems/MultiplayerSystem';
+
 export type Direction = 'north' | 'south' | 'east' | 'west';
 
 export type RoomType =
@@ -346,6 +348,8 @@ export interface PlayerStateSnapshot {
   inExitReady: boolean;
   animState: 'idle' | 'walk' | 'dodge' | 'attack' | 'downed';
   flipX: boolean;
+  // Only present on the live 45ms broadcasts: the sender's own player-owned projectiles, so every peer can draw them (never stored in remotePlayers)
+  projectiles?: SyncedProjectile[];
 }
 
 export type GameMode = 'solo' | 'host' | 'client';

@@ -13,7 +13,16 @@ import { DungeonGenerator, GeneratedFloor } from '../systems/DungeonGenerator';
 import { inputSystem, localCoopSession } from '../systems/InputSystem';
 import { addItemToSlots, consumeUse, createItemInstance, hasArtifact, rollBossCombatItemId, rollRandomItemId, rollSecretChestItemId } from '../systems/InventorySystem';
 import { JournalSystem } from '../systems/JournalSystem';
-import { net, NetRoomSync, NetWorldSync, SyncedProjectile } from '../systems/MultiplayerSystem';
+import {
+  net,
+  NetAttackEvent,
+  NetBossFx,
+  NetEnemyStatus,
+  NetRoomEnemy,
+  NetRoomSync,
+  NetWorldSync,
+  SyncedProjectile,
+} from '../systems/MultiplayerSystem';
 import { phoneControllerHost } from '../systems/PhoneControllerSystem';
 import { StatusEffectManager } from '../systems/StatusEffectSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
@@ -81,6 +90,10 @@ interface ActiveEnemy {
   targetVx?: number;
   targetVy?: number;
   lastSyncAt?: number;
+  syncedHp?: number;
+  netTint?: number;
+  lastLocalHitAt?: number;
+  fxTinted?: boolean;
 }
 
 interface ActivePet {
@@ -241,6 +254,21 @@ interface LocalPlayerActor {
   cometTrailAccumMs: number;
 }
 
+// Consumables whose effect is a burst of particles / sound on the user (or the room): announced to the other players as an `attack` event with the item id
+const SIMPLE_ITEM_FX = new Set([
+  'heartdew_potion',
+  'fairy_dust',
+  'moonmilk',
+  'starlight_brew',
+  'starlight_flask',
+  'everheart_elixir',
+  'titan_shroom',
+  'lucky_backpack',
+  'gravity_jar',
+  'chrono_hourglass',
+  'decoy_plush',
+]);
+
 export class GameScene extends Phaser.Scene {
   private levelIndex = 0;
   private floorSeed = 123456;
@@ -255,6 +283,8 @@ export class GameScene extends Phaser.Scene {
   private activeLocalActor: LocalPlayerActor | null = null;
   private remotePlayers = new Map<string, PlayerStateSnapshot>();
   private remotePlayerLastDirectAt = new Map<string, number>();
+  private remoteHitFlashMs = new Map<string, number>();
+  private heldWeaponBroadcastMs = 0;
   private remoteSprites = new Map<
     string,
     {
@@ -385,6 +415,16 @@ export class GameScene extends Phaser.Scene {
   private witchLaserAngle = 0;
   private witchLaserSweepDir = 1;
   private witchLaserHitCooldownMs = 0;
+  private witchEndX = 0;
+  private witchEndY = 0;
+  private nyarBeamEndX = 0;
+  private nyarBeamEndY = 0;
+  // Boss attacks as the room's simulator last reported them (this peer only draws them), see NetBossFx
+  private netBossFx: NetBossFx | null = null;
+  private netBossFxAt = 0;
+  private followerThornHit = new Set<string>();
+  private followerPulseHit = new Set<number>();
+  private followerBossHitCdMs = 0;
 
   // Withered Everheart Distinct Attacks State
   private everheartGfx?: Phaser.GameObjects.Graphics;
@@ -518,6 +558,7 @@ export class GameScene extends Phaser.Scene {
     this.nyarWaitToastCooldownMs = 0;
     this.remotePlayers.clear();
     this.remotePlayerLastDirectAt.clear();
+    this.remoteHitFlashMs.clear();
     this.remoteSprites.clear();
     this.disconnectedPlayers.clear();
     this.spectateTargetId = null;
@@ -1134,7 +1175,10 @@ export class GameScene extends Phaser.Scene {
     net.onRemotePlayerState = (state, peerId) => {
       if (net.players.has(peerId)) {
         const now = performance.now();
-        this.remotePlayers.set(peerId, { ...state, id: peerId });
+        this.noteRemoteHpDrop(peerId, state);
+        const { projectiles: peerShots, ...snapshot } = state;
+        this.remotePlayers.set(peerId, { ...snapshot, id: peerId });
+        if (peerShots) this.applyPeerProjectiles(peerId, state);
         this.remotePlayerLastDirectAt.set(peerId, now);
         const vis = this.remoteSprites.get(peerId);
         if (vis) {
@@ -1203,6 +1247,7 @@ export class GameScene extends Phaser.Scene {
 
     net.onRemoteAttack = (ev, peerId) => {
       if (ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy) {
+        if (this.replayItemFx(ev, peerId)) return;
         this.spawnWeaponAttack(ev.x, ev.y, ev.angle, ev.weaponId, peerId, false);
       }
     };
@@ -1316,6 +1361,7 @@ export class GameScene extends Phaser.Scene {
         if (ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy && this.isRoomAuthority()) {
           const ae = this.activeEnemies.find((e) => e.uid === ev.targetId);
           if (ae && ae.sprite.active) {
+            if (ev.status) this.applyEnemyStatus(ae, ev.status);
             this.damageEnemy(ae, dmg, ev.x);
           }
         } else if (net.mode === 'host' && (ev.gx !== this.currentRoom.gx || ev.gy !== this.currentRoom.gy)) {
@@ -1341,6 +1387,19 @@ export class GameScene extends Phaser.Scene {
                 targetRoom.doorsLocked = false;
               }
             }
+          }
+        }
+      } else if (ev.kind === 'enemy_move' && ev.targetId) {
+        if (ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy && this.isRoomAuthority()) {
+          const ae = this.activeEnemies.find((e) => e.uid === ev.targetId);
+          if (ae && ae.sprite.active) {
+            if (ev.x !== undefined && ev.y !== undefined) {
+              ae.sprite.setPosition(
+                Phaser.Math.Clamp(ev.x, 20, Math.max(20, this.roomWidthPx - 20)),
+                Phaser.Math.Clamp(ev.y, 20, Math.max(20, this.roomHeightPx - 20))
+              );
+            }
+            if (ev.status) this.applyEnemyStatus(ae, ev.status);
           }
         }
       } else if (ev.kind === 'boss_summon') {
@@ -1417,6 +1476,7 @@ export class GameScene extends Phaser.Scene {
         if (p.id !== this.playerState.id && net.players.has(p.id)) {
           const lastDirect = this.remotePlayerLastDirectAt.get(p.id) ?? 0;
           if (!this.remotePlayers.has(p.id) || now - lastDirect > 300) {
+            this.noteRemoteHpDrop(p.id, p);
             this.remotePlayers.set(p.id, p);
           }
         }
@@ -1594,8 +1654,9 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (inThisRoom) {
-        this.syncActiveEnemiesFromRemote(r, sync.enemies, true);
+        this.syncActiveEnemiesFromRemote(r, sync.enemies, true, true);
         this.applySyncedProjectiles(sync.gx, sync.gy, sync.projectiles);
+        this.applyNetBossFx(sync.fx);
 
         if (r.type === 'boss' && r.bossDefeated) {
           this.spawnExitPortal();
@@ -1618,10 +1679,54 @@ export class GameScene extends Phaser.Scene {
     };
   }
 
+  private getEnemySyncTint(e: ActiveEnemy): number | undefined {
+    const s = e.sprite;
+    return s.active && s.tintMode === Phaser.TintModes.MULTIPLY && s.tintTopLeft !== 0xffffff ? s.tintTopLeft : undefined;
+  }
+
+  private getEnemyStatusSnapshot(e: ActiveEnemy): NetEnemyStatus {
+    const st: NetEnemyStatus = {};
+    if (e.slowedMs > 0) st.slowedMs = Math.round(e.slowedMs);
+    if (e.burningMs > 0) st.burningMs = Math.round(e.burningMs);
+    if ((e.frostSlowMs ?? 0) > 0) st.frostSlowMs = Math.round(e.frostSlowMs ?? 0);
+    if ((e.windSlowMs ?? 0) > 0) st.windSlowMs = Math.round(e.windSlowMs ?? 0);
+    if ((e.frozenMs ?? 0) > 0) st.frozenMs = Math.round(e.frozenMs ?? 0);
+    if (e.bubbledMs > 0) st.bubbledMs = Math.round(e.bubbledMs);
+    return st;
+  }
+
+  // Statuses only ever extend: a peer that did not apply the effect itself still shows it for as long as the applier saw it
+  private applyEnemyStatus(e: ActiveEnemy, st: NetEnemyStatus): void {
+    if (st.slowedMs && st.slowedMs > e.slowedMs) e.slowedMs = st.slowedMs;
+    if (st.burningMs && st.burningMs > e.burningMs) e.burningMs = st.burningMs;
+    if (st.frostSlowMs && st.frostSlowMs > (e.frostSlowMs ?? 0)) e.frostSlowMs = st.frostSlowMs;
+    if (st.windSlowMs && st.windSlowMs > (e.windSlowMs ?? 0)) e.windSlowMs = st.windSlowMs;
+    if (!e.isBoss) {
+      if (st.frozenMs && st.frozenMs > (e.frozenMs ?? 0)) {
+        e.frozenMs = st.frozenMs;
+        e.iceHits = 0;
+      }
+      if (st.bubbledMs && st.bubbledMs > e.bubbledMs) e.bubbledMs = st.bubbledMs;
+    }
+  }
+
+  private playRemoteEnemyHitFx(e: ActiveEnemy): void {
+    if (!e.sprite.active) return;
+    e.hitFlashMs = 120;
+    e.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    e.fxTinted = true;
+    // The hit this peer dealt itself already played its sound and particles
+    if (e.lastLocalHitAt === undefined || performance.now() - e.lastLocalHitAt > 600) {
+      SoundSystem.playHit();
+      this.spawnParticles(e.sprite.x, e.sprite.y, 0xf49ac1, 4);
+    }
+  }
+
   private syncActiveEnemiesFromRemote(
     room: RoomData,
-    syncedEnemies: Array<{ uid: string; x: number; y: number; vx?: number; vy?: number; hp: number; alive: boolean }>,
-    authoritativeList: boolean
+    syncedEnemies: NetRoomEnemy[],
+    authoritativeList: boolean,
+    detectHits = false
   ): void {
     const syncedById = new Map(syncedEnemies.map((es) => [es.uid, es]));
     const now = performance.now();
@@ -1636,6 +1741,11 @@ export class GameScene extends Phaser.Scene {
           this.spawnParticles(ae.sprite.x, ae.sprite.y, 0xffe066, 6);
           ae.sprite.destroy();
         }
+        ae.iceGfx?.destroy();
+        ae.iceGfx = undefined;
+        ae.bubbleGfx?.destroy();
+        ae.bubbleGfx = undefined;
+        if (ae.isBoss) this.clearBossFxState();
         ae.hp = 0;
         const re = room.enemies.find((e) => e.uid === ae.uid);
         if (re) {
@@ -1643,15 +1753,29 @@ export class GameScene extends Phaser.Scene {
           re.hp = 0;
         }
       } else if (es && ae.sprite.active) {
+        if (detectHits) {
+          if (es.hp < (ae.syncedHp ?? ae.hp)) this.playRemoteEnemyHitFx(ae);
+          ae.syncedHp = es.hp;
+        }
         ae.hp = es.hp;
         ae.targetX = es.x;
         ae.targetY = es.y;
         ae.targetVx = es.vx ?? 0;
         ae.targetVy = es.vy ?? 0;
         ae.lastSyncAt = now;
+        ae.netTint = es.tn;
+        this.applyEnemyStatus(ae, es);
       }
     }
     this.activeEnemies = this.activeEnemies.filter((e) => e.hp > 0 && e.sprite.active);
+  }
+
+  // Remote hits are visible as a hp drop in the player snapshot
+  private noteRemoteHpDrop(peerId: string, next: PlayerStateSnapshot): void {
+    const prev = this.remotePlayers.get(peerId);
+    if (prev && !prev.downed && next.hp < prev.hp) {
+      this.remoteHitFlashMs.set(peerId, 120);
+    }
   }
 
   private isRoomAuthority(): boolean {
@@ -1688,7 +1812,14 @@ export class GameScene extends Phaser.Scene {
     return peersInRoom[0]?.peerId === this.playerState.id;
   }
 
-  private applySyncedProjectiles(gx: number, gy: number, projectiles: SyncedProjectile[]): void {
+  // `ownerScope`: the player whose own shots `projectiles` lists (their live pstate); without it the list is the room authority's enemy shots
+  private applySyncedProjectiles(
+    gx: number,
+    gy: number,
+    projectiles: SyncedProjectile[],
+    ownerScope?: string,
+    explodeBombs = true
+  ): void {
     const roomProjs = projectiles.filter(
       (sp) => sp.gx === gx && sp.gy === gy && sp.ownerId !== this.playerState.id
     );
@@ -1696,24 +1827,29 @@ export class GameScene extends Phaser.Scene {
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      if (p.fromRemoteEvent || (p.netSynced && !activeUids.has(p.uid))) {
-        p.sprite.destroy();
-        this.projectiles.splice(i, 1);
-      }
+      if (!p.netSynced || activeUids.has(p.uid)) continue;
+      if (ownerScope ? p.ownerId !== ownerScope : p.fromPlayer) continue;
+      if (explodeBombs && p.starBomb && p.sprite.active) this.triggerStarBomb(p.sprite.x, p.sprite.y, true);
+      p.sprite.destroy();
+      this.projectiles.splice(i, 1);
     }
 
     for (const sp of roomProjs) {
       let existing = this.projectiles.find((p) => p.netSynced && p.uid === sp.uid);
       if (!existing) {
-        const remoteMatch = this.projectiles.find(
-          (p) =>
-            p.fromRemoteEvent &&
-            p.ownerId === sp.ownerId &&
-            Phaser.Math.Distance.Between(p.sprite.x, p.sprite.y, sp.x, sp.y) < 36
-        );
+        // Adopt the shot this peer already replayed from the owner's attack event instead of spawning a second copy
+        let remoteMatch: ActiveProjectile | undefined;
+        let bestDist = 72;
+        for (const p of this.projectiles) {
+          if (!p.fromRemoteEvent || p.netSynced || p.ownerId !== sp.ownerId || p.vx * sp.vx + p.vy * sp.vy < 0) continue;
+          const d = Phaser.Math.Distance.Between(p.sprite.x, p.sprite.y, sp.x, sp.y);
+          if (d < bestDist) {
+            bestDist = d;
+            remoteMatch = p;
+          }
+        }
         if (remoteMatch) {
           remoteMatch.uid = sp.uid;
-          remoteMatch.fromRemoteEvent = false;
           remoteMatch.netSynced = true;
           existing = remoteMatch;
         }
@@ -1726,7 +1862,9 @@ export class GameScene extends Phaser.Scene {
         existing.lifeMs = Math.max(existing.lifeMs, 250);
       } else {
         const tex = sp.textureKey || 'proj_orb';
-        const sprite = this.physics.add.sprite(sp.x, sp.y, tex).setDepth(11).setTint(sp.color);
+        const sprite = this.physics.add.sprite(sp.x, sp.y, tex).setDepth(11);
+        if (sp.starBomb) sprite.setScale(1.05);
+        else sprite.setTint(sp.color);
         if (sp.scale && sp.scale !== 1) sprite.setScale(sp.scale);
         if (!sp.fromPlayer) SoundSystem.playEnemyShoot();
         this.projectiles.push({
@@ -1746,6 +1884,7 @@ export class GameScene extends Phaser.Scene {
           slows: false,
           bubbles: false,
           burns: !!sp.burns,
+          starBomb: sp.starBomb,
           textureKey: tex,
           spinSpeed: sp.spinSpeed,
           rotateToVelocity: sp.rotateToVelocity,
@@ -1756,6 +1895,40 @@ export class GameScene extends Phaser.Scene {
         });
       }
     }
+  }
+
+  // The shots another player listed in their live pstate (their projectiles of every origin: weapons, items, hit effects)
+  private applyPeerProjectiles(peerId: string, state: PlayerStateSnapshot): void {
+    if (!state.projectiles) return;
+    const inRoom = state.gx === this.currentRoom.gx && state.gy === this.currentRoom.gy;
+    const list = inRoom ? state.projectiles.map((sp) => ({ ...sp, ownerId: peerId, fromPlayer: true })) : [];
+    this.applySyncedProjectiles(this.currentRoom.gx, this.currentRoom.gy, list, peerId, inRoom);
+  }
+
+  // This player's own shots for the live pstate (copies of other players' shots are theirs to send)
+  private getOwnProjectilesForSync(): SyncedProjectile[] {
+    return this.projectiles
+      .filter((p) => p.fromPlayer && p.ownerId === this.playerState.id && !p.netSynced && !p.fromRemoteEvent && p.sprite.active)
+      .slice(0, 24)
+      .map((p) => ({
+        uid: p.uid,
+        gx: this.currentRoom.gx,
+        gy: this.currentRoom.gy,
+        x: p.sprite.x,
+        y: p.sprite.y,
+        vx: p.vx,
+        vy: p.vy,
+        color: p.color,
+        fromPlayer: true,
+        ownerId: p.ownerId,
+        damage: p.damage,
+        burns: p.burns || undefined,
+        textureKey: p.starBomb ? 'item_star_bomb' : p.textureKey,
+        scale: p.sprite.scaleX !== 1 ? p.sprite.scaleX : undefined,
+        spinSpeed: p.spinSpeed,
+        rotateToVelocity: p.rotateToVelocity,
+        starBomb: p.starBomb || undefined,
+      }));
   }
 
   private loadRoom(gx: number, gy: number, spawnX: number, spawnY: number, isSpectating = false): void {
@@ -3299,7 +3472,231 @@ export class GameScene extends Phaser.Scene {
       // Unarmed light spark so player is never helpless
       this.attackCooldownMs = 300;
       this.spawnWeaponAttack(this.playerSprite.x, this.playerSprite.y, angle, 'unarmed', this.playerState.id, true);
+      net.broadcastAttack({
+        peerId: this.playerState.id,
+        gx: this.currentRoom.gx,
+        gy: this.currentRoom.gy,
+        x: this.playerSprite.x,
+        y: this.playerSprite.y,
+        angle,
+        weaponId: 'unarmed',
+      });
     }
+  }
+
+  // Announces a consumable's visible effect to the other players as an `attack` event carrying the item id
+  private broadcastItemFx(itemId: string, extra: { x?: number; y?: number; tx?: number; ty?: number; roll?: number } = {}): void {
+    if (net.mode === 'solo') return;
+    net.broadcastAttack({
+      peerId: this.playerState.id,
+      gx: this.currentRoom.gx,
+      gy: this.currentRoom.gy,
+      x: extra.x ?? this.playerSprite.x,
+      y: extra.y ?? this.playerSprite.y,
+      angle: this.playerState.aimAngle,
+      weaponId: itemId,
+      tx: extra.tx,
+      ty: extra.ty,
+      roll: extra.roll,
+    });
+  }
+
+  // A non-simulating peer moved or afflicted enemies with an item (gravity jar, hourglass, swap orb, whip): the room's simulator applies it
+  private sendEnemyMove(e: ActiveEnemy, x?: number, y?: number): void {
+    if (net.mode === 'solo' || this.isRoomAuthority()) return;
+    const status = this.getEnemyStatusSnapshot(e);
+    net.broadcastInteract({
+      peerId: this.playerState.id,
+      gx: this.currentRoom.gx,
+      gy: this.currentRoom.gy,
+      kind: 'enemy_move',
+      targetId: e.uid,
+      x,
+      y,
+      ...(Object.keys(status).length > 0 ? { status } : {}),
+    });
+  }
+
+  // An ally used a consumable: show its visible effect (their own game applies the gameplay effect). False for ids that are not item effects.
+  private replayItemFx(ev: NetAttackEvent, ownerId: string): boolean {
+    const { x, y } = ev;
+    const burst = (px: number, py: number, color: number, n: number) => this.spawnParticles(px, py, color, n);
+    const ring = (color: number, fillAlpha: number, r0: number, r1: number, ms: number) => {
+      const g = this.add.circle(x, y, r0, color, fillAlpha).setStrokeStyle(1.8, color, 0.95).setDepth(13);
+      this.roomGroup.add(g);
+      this.tweens.add({ targets: g, radius: r1, alpha: 0, duration: ms, ease: 'Cubic.Out', onComplete: () => g.destroy() });
+    };
+    switch (ev.weaponId) {
+      case 'heartdew_potion':
+        SoundSystem.playHeal();
+        burst(x, y, 0xff5d8f, 8);
+        return true;
+      case 'fairy_dust':
+        SoundSystem.playHeal();
+        burst(x, y, 0x66ffd9, 6);
+        return true;
+      case 'moonmilk':
+        SoundSystem.playPickup();
+        burst(x, y, 0x70f8ff, 6);
+        return true;
+      case 'starlight_brew':
+        SoundSystem.playHeal();
+        burst(x, y, 0x6ef3ff, 10);
+        return true;
+      case 'starlight_flask':
+        SoundSystem.playHeal();
+        burst(x, y, 0xffe066, 14);
+        return true;
+      case 'everheart_elixir':
+        SoundSystem.playHeal();
+        burst(x, y, 0xff75c3, 12);
+        return true;
+      case 'titan_shroom':
+        SoundSystem.playUnlock();
+        burst(x, y, 0xff9f1c, 14);
+        return true;
+      case 'lucky_backpack':
+        SoundSystem.playUnlock();
+        burst(x, y, 0xffe066, 12);
+        return true;
+      case 'gravity_jar':
+        SoundSystem.playUnlock();
+        burst(x, y, 0x7c3aed, 16);
+        return true;
+      case 'chrono_hourglass':
+        SoundSystem.playUnlock();
+        for (const e of this.activeEnemies) {
+          if (e.sprite.active) burst(e.sprite.x, e.sprite.y, 0x6ef3ff, 6);
+        }
+        return true;
+      case 'blink_scroll':
+        SoundSystem.playPickup();
+        burst(x, y, 0xc084fc, 10);
+        if (ev.tx !== undefined && ev.ty !== undefined) burst(ev.tx, ev.ty, 0x6ef3ff, 12);
+        return true;
+      case 'swap_orb':
+        SoundSystem.playPickup();
+        burst(x, y, 0xf49ac1, 10);
+        if (ev.tx !== undefined && ev.ty !== undefined) burst(ev.tx, ev.ty, 0x6ef3ff, 10);
+        return true;
+      case 'grappling_hook': {
+        if (ev.tx === undefined || ev.ty === undefined) return true;
+        const hookGfx = this.add.graphics().setDepth(12);
+        this.roomGroup.add(hookGfx);
+        hookGfx.lineStyle(2, 0xcbd5e1, 0.9);
+        hookGfx.lineBetween(x, y, ev.tx, ev.ty);
+        this.time.delayedCall(140, () => hookGfx.destroy());
+        if (ev.roll) burst(ev.tx, ev.ty, 0xcbd5e1, 6);
+        SoundSystem.playGrappleHit();
+        return true;
+      }
+      case 'meteor_whistle':
+        this.playMeteorStrike(x, y, false);
+        return true;
+      case 'tiny_comet':
+        // The ally's Tiny Comet dodge: a trail of sparks behind their sprite for the 240ms the dash lasts
+        this.time.addEvent({
+          delay: 20,
+          repeat: 11,
+          callback: () => {
+            const sp = this.remoteSprites.get(ownerId)?.sprite;
+            if (!sp?.active) return;
+            const cx = sp.x + Phaser.Math.FloatBetween(-2, 2);
+            const cy = sp.y + Phaser.Math.FloatBetween(-2, 2);
+            const g = this.add.graphics().setDepth(3);
+            g.fillStyle(0xffd275, 0.35);
+            g.fillCircle(cx, cy, 2.8);
+            g.fillStyle(0xffe066, 0.9);
+            g.fillCircle(cx, cy, 1.6);
+            g.fillStyle(0xffffff, 0.95);
+            g.fillCircle(cx, cy, 0.8);
+            this.roomGroup.add(g);
+            this.tweens.add({ targets: g, alpha: 0, delay: 700, duration: 400, onComplete: () => g.destroy() });
+          },
+        });
+        return true;
+      case 'decoy_plush': {
+        const decoy = this.add.image(x, y, 'item_decoy_plush').setDepth(7);
+        this.roomGroup.add(decoy);
+        this.tweens.add({ targets: decoy, scale: 1.25, duration: 250, yoyo: true, repeat: 5 });
+        SoundSystem.playPickup();
+        this.time.delayedCall(2600, () => {
+          if (!decoy.active) return;
+          const ex = decoy.x;
+          const ey = decoy.y;
+          decoy.destroy();
+          this.triggerStarBomb(ex, ey, true);
+        });
+        return true;
+      }
+      case 'chaos_dice': {
+        const diceIcon = this.add.image(x, y - 12, 'item_chaos_dice').setDepth(16).setScale(1.1);
+        this.roomGroup.add(diceIcon);
+        this.tweens.add({
+          targets: diceIcon,
+          y: y - 24,
+          angle: 360,
+          alpha: 0,
+          duration: 420,
+          ease: 'Quad.Out',
+          onComplete: () => diceIcon.destroy(),
+        });
+        if (ev.roll === 0) {
+          ring(0x66ffd9, 0.16, 10, 72, 320);
+          burst(x, y, 0x66ffd9, 10);
+          SoundSystem.playHeal();
+        } else if (ev.roll === 1) {
+          ring(0xffe066, 0.25, 6, 26, 240);
+          burst(x, y, 0xffe066, 8);
+          SoundSystem.playShoot();
+        } else if (ev.roll === 2) {
+          ring(0xff75c3, 0.22, 8, 30, 340);
+          burst(x, y, 0xff75c3, 12);
+          burst(x, y, 0xffe066, 6);
+          SoundSystem.playHeal();
+        } else if (ev.roll === 3 && ev.tx !== undefined && ev.ty !== undefined) {
+          const tx = ev.tx;
+          const ty = ev.ty;
+          const boltGfx = this.add.graphics().setDepth(15);
+          this.roomGroup.add(boltGfx);
+          for (const [w, a, c] of [
+            [4, 0.45, 0x6ef3ff],
+            [1.6, 0.95, 0xffffff],
+          ] as Array<[number, number, number]>) {
+            boltGfx.lineStyle(w, c, a);
+            boltGfx.beginPath();
+            boltGfx.moveTo(tx, Math.max(0, ty - 90));
+            boltGfx.lineTo(tx - 6, ty - 56);
+            boltGfx.lineTo(tx + 7, ty - 28);
+            boltGfx.lineTo(tx, ty);
+            boltGfx.strokePath();
+          }
+          this.tweens.add({ targets: boltGfx, alpha: 0, duration: 240, onComplete: () => boltGfx.destroy() });
+          burst(tx, ty, 0x6ef3ff, 14);
+          SoundSystem.playExplosion();
+        }
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  // Hold-to-fire weapons (flamethrower, prism beam) have no discrete shot, so peers get a short visual pulse while the button is held
+  private broadcastHeldWeapon(weaponId: string, angle: number, delta: number): void {
+    if (net.mode === 'solo') return;
+    this.heldWeaponBroadcastMs += delta;
+    if (this.heldWeaponBroadcastMs < 100) return;
+    this.heldWeaponBroadcastMs = 0;
+    net.broadcastAttack({
+      peerId: this.playerState.id,
+      gx: this.currentRoom.gx,
+      gy: this.currentRoom.gy,
+      x: this.playerSprite.x,
+      y: this.playerSprite.y,
+      angle,
+      weaponId,
+    });
   }
 
   private handleSecondaryAction(): void {
@@ -3350,6 +3747,8 @@ export class GameScene extends Phaser.Scene {
     if (!item || item.category !== 'consumable') return;
 
     const modMult = this.floor.modifier === 'lunar_bloom' ? 1.5 : 1;
+
+    if (SIMPLE_ITEM_FX.has(item.id)) this.broadcastItemFx(item.id);
 
     if (item.id === 'heartdew_potion') {
       const heal = Math.round(4 * modMult);
@@ -3607,6 +4006,7 @@ export class GameScene extends Phaser.Scene {
         destX = cx;
         destY = cy;
       }
+      this.broadcastItemFx('blink_scroll', { tx: destX, ty: destY });
       this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0xc084fc, 10);
       this.playerSprite.setPosition(destX, destY);
       this.invulnMs = Math.max(this.invulnMs, 350);
@@ -3656,6 +4056,7 @@ export class GameScene extends Phaser.Scene {
         hookX = cx;
         hookY = cy;
       }
+      this.broadcastItemFx('grappling_hook', { tx: hookX, ty: hookY, roll: !bestEnemy && wallHit ? 1 : 0 });
       const hookGfx = this.add.graphics().setDepth(12);
       hookGfx.lineStyle(2, 0xcbd5e1, 0.9);
       hookGfx.lineBetween(this.playerSprite.x, this.playerSprite.y, hookX, hookY);
@@ -3723,10 +4124,12 @@ export class GameScene extends Phaser.Scene {
         const pull = Math.max(0, Math.min(54, d - 18));
         const nx = Phaser.Math.Clamp(e.sprite.x + Math.cos(a) * pull, 22, Math.max(22, this.roomWidthPx - 22));
         const ny = Phaser.Math.Clamp(e.sprite.y + Math.sin(a) * pull, 22, Math.max(22, this.roomHeightPx - 22));
-        if (!this.isPointInSolidWall(nx, ny)) {
+        const pulled = !this.isPointInSolidWall(nx, ny);
+        if (pulled) {
           e.sprite.setPosition(nx, ny);
         }
         e.slowedMs = Math.max(e.slowedMs, 3500);
+        this.sendEnemyMove(e, pulled ? nx : undefined, pulled ? ny : undefined);
       }
       this.ui.showToast('Gravity Jar pulled foes in!', '#c084fc');
     } else if (item.id === 'chaos_dice') {
@@ -3745,6 +4148,7 @@ export class GameScene extends Phaser.Scene {
       });
 
       const roll = Math.floor(Math.random() * 4);
+      if (roll !== 3) this.broadcastItemFx('chaos_dice', { roll });
       if (roll === 0) {
         let converted = 0;
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
@@ -3809,6 +4213,7 @@ export class GameScene extends Phaser.Scene {
         const target = this.activeEnemies.find((e) => e.sprite.active);
         const tx = target ? target.sprite.x : Phaser.Math.Clamp(px + Math.cos(this.playerState.aimAngle) * 44, 24, Math.max(24, this.roomWidthPx - 24));
         const ty = target ? target.sprite.y : Phaser.Math.Clamp(py + Math.sin(this.playerState.aimAngle) * 44, 24, Math.max(24, this.roomHeightPx - 24));
+        this.broadcastItemFx('chaos_dice', { roll, tx, ty });
         const boltGfx = this.add.graphics().setDepth(15);
         this.roomGroup.add(boltGfx);
         boltGfx.lineStyle(4, 0x6ef3ff, 0.45);
@@ -3871,6 +4276,7 @@ export class GameScene extends Phaser.Scene {
           e.bubbledMs = Math.max(e.bubbledMs, 5000);
         }
         this.spawnParticles(e.sprite.x, e.sprite.y, 0x6ef3ff, 6);
+        this.sendEnemyMove(e);
       }
       StatusEffectManager.addEffect(this.playerState.statusEffects, 'sparkling', 5000);
       StatusEffectManager.addEffect(this.playerState.statusEffects, 'moonblessed', 5000);
@@ -3892,8 +4298,10 @@ export class GameScene extends Phaser.Scene {
         const oy = this.playerSprite.y;
         const tx = Phaser.Math.Clamp(nearest.sprite.x, 20, Math.max(20, this.roomWidthPx - 20));
         const ty = Phaser.Math.Clamp(nearest.sprite.y, 20, Math.max(20, this.roomHeightPx - 20));
+        this.broadcastItemFx('swap_orb', { tx, ty });
         this.playerSprite.setPosition(tx, ty);
         nearest.sprite.setPosition(ox, oy);
+        this.sendEnemyMove(nearest, ox, oy);
         this.invulnMs = Math.max(this.invulnMs, 450);
         this.spawnParticles(tx, ty, 0x6ef3ff, 10);
         this.spawnParticles(ox, oy, 0xf49ac1, 10);
@@ -3946,96 +4354,8 @@ export class GameScene extends Phaser.Scene {
             ? target.sprite.y
             : Phaser.Math.Clamp(baseY + Phaser.Math.Between(-64, 64), 32, Math.max(32, this.roomHeightPx - 32));
 
-          // Ground shadow + warning ring
-          const shadow = this.add.circle(mx, my, 12, 0x0b0917, 0.5).setScale(0.25).setDepth(3);
-          const warnRing = this.add.circle(mx, my, 18, 0xff6b35, 0.12).setStrokeStyle(1.2, 0xff9f1c, 0.75).setScale(0.3).setDepth(3);
-          this.roomGroup.add(shadow);
-          this.roomGroup.add(warnRing);
-
-          // Big meteor raining down from the sky
-          const startX = mx - 44;
-          const startY = my - 115;
-          const meteor = this.add.graphics().setPosition(startX, startY).setDepth(16);
-          meteor.fillStyle(0xff4500, 0.45);
-          meteor.fillCircle(0, 0, 14);
-          meteor.fillStyle(0xff6b35, 0.9);
-          meteor.fillCircle(0, 0, 11);
-          meteor.fillStyle(0x4a2511, 1);
-          meteor.fillCircle(0, 0, 8);
-          meteor.fillStyle(0xffe066, 0.95);
-          meteor.fillCircle(-2, 2, 4);
-          this.roomGroup.add(meteor);
-
-          const trail = this.add.graphics().setDepth(15);
-          this.roomGroup.add(trail);
-
-          this.tweens.add({
-            targets: [shadow, warnRing],
-            scale: 1,
-            duration: 260,
-            ease: 'Quad.In',
-          });
-
-          this.tweens.add({
-            targets: meteor,
-            x: mx,
-            y: my,
-            duration: 260,
-            ease: 'Quad.In',
-            onUpdate: () => {
-              if (!trail.active || !meteor.active) return;
-              trail.clear();
-              trail.lineStyle(8, 0xff4500, 0.45);
-              trail.lineBetween(meteor.x - 16, meteor.y - 42, meteor.x, meteor.y);
-              trail.lineStyle(4, 0xffe066, 0.85);
-              trail.lineBetween(meteor.x - 10, meteor.y - 26, meteor.x, meteor.y);
-            },
-            onComplete: () => {
-              meteor.destroy();
-              trail.destroy();
-              shadow.destroy();
-              warnRing.destroy();
-              if (!this.scene.isActive('GameScene')) return;
-
-              SoundSystem.playMeteorCrash();
-              this.cameras.main.shake(120, 0.011);
-              this.spawnParticles(mx, my, 0xff6b35, 16);
-              this.spawnFireParticles(mx, my, 5);
-
-              // Short circular blaze on the ground
-              const blaze = this.add.circle(mx, my, 26, 0xff4500, 0.48).setStrokeStyle(2, 0xffe066, 0.9).setDepth(3);
-              const blazeInner = this.add.circle(mx, my, 15, 0xff9f1c, 0.55).setDepth(3);
-              const blazeGlow = this.add
-                .image(mx, my, 'glow_soft')
-                .setScale(2.0)
-                .setTint(0xff6b35)
-                .setAlpha(0.45)
-                .setBlendMode(Phaser.BlendModes.ADD)
-                .setDepth(4);
-              this.roomGroup.add(blaze);
-              this.roomGroup.add(blazeInner);
-              this.roomGroup.add(blazeGlow);
-              this.tweens.add({
-                targets: [blaze, blazeInner, blazeGlow],
-                alpha: 0,
-                scale: 0.85,
-                delay: 220,
-                duration: 220,
-                ease: 'Quad.Out',
-                onComplete: () => {
-                  blaze.destroy();
-                  blazeInner.destroy();
-                  blazeGlow.destroy();
-                },
-              });
-
-              for (const e of [...this.activeEnemies]) {
-                if (e.sprite.active && Phaser.Math.Distance.Between(mx, my, e.sprite.x, e.sprite.y) <= 44) {
-                  this.damageEnemy(e, 6);
-                }
-              }
-            },
-          });
+          this.broadcastItemFx('meteor_whistle', { x: mx, y: my });
+          this.playMeteorStrike(mx, my, true);
         });
       }
     }
@@ -4043,7 +4363,102 @@ export class GameScene extends Phaser.Scene {
     consumeUse(this.playerState.inventory, slotIdx, 1);
   }
 
-  private triggerStarBomb(x: number, y: number): void {
+  // One falling meteor and its blaze; allies' meteors (dealDamage = false) are only shown, their game applies the damage
+  private playMeteorStrike(mx: number, my: number, dealDamage: boolean): void {
+    // Ground shadow + warning ring
+    const shadow = this.add.circle(mx, my, 12, 0x0b0917, 0.5).setScale(0.25).setDepth(3);
+    const warnRing = this.add.circle(mx, my, 18, 0xff6b35, 0.12).setStrokeStyle(1.2, 0xff9f1c, 0.75).setScale(0.3).setDepth(3);
+    this.roomGroup.add(shadow);
+    this.roomGroup.add(warnRing);
+
+    // Big meteor raining down from the sky
+    const startX = mx - 44;
+    const startY = my - 115;
+    const meteor = this.add.graphics().setPosition(startX, startY).setDepth(16);
+    meteor.fillStyle(0xff4500, 0.45);
+    meteor.fillCircle(0, 0, 14);
+    meteor.fillStyle(0xff6b35, 0.9);
+    meteor.fillCircle(0, 0, 11);
+    meteor.fillStyle(0x4a2511, 1);
+    meteor.fillCircle(0, 0, 8);
+    meteor.fillStyle(0xffe066, 0.95);
+    meteor.fillCircle(-2, 2, 4);
+    this.roomGroup.add(meteor);
+
+    const trail = this.add.graphics().setDepth(15);
+    this.roomGroup.add(trail);
+
+    this.tweens.add({
+      targets: [shadow, warnRing],
+      scale: 1,
+      duration: 260,
+      ease: 'Quad.In',
+    });
+
+    this.tweens.add({
+      targets: meteor,
+      x: mx,
+      y: my,
+      duration: 260,
+      ease: 'Quad.In',
+      onUpdate: () => {
+        if (!trail.active || !meteor.active) return;
+        trail.clear();
+        trail.lineStyle(8, 0xff4500, 0.45);
+        trail.lineBetween(meteor.x - 16, meteor.y - 42, meteor.x, meteor.y);
+        trail.lineStyle(4, 0xffe066, 0.85);
+        trail.lineBetween(meteor.x - 10, meteor.y - 26, meteor.x, meteor.y);
+      },
+      onComplete: () => {
+        meteor.destroy();
+        trail.destroy();
+        shadow.destroy();
+        warnRing.destroy();
+        if (!this.scene.isActive('GameScene')) return;
+
+        SoundSystem.playMeteorCrash();
+        this.cameras.main.shake(120, 0.011);
+        this.spawnParticles(mx, my, 0xff6b35, 16);
+        this.spawnFireParticles(mx, my, 5);
+
+        // Short circular blaze on the ground
+        const blaze = this.add.circle(mx, my, 26, 0xff4500, 0.48).setStrokeStyle(2, 0xffe066, 0.9).setDepth(3);
+        const blazeInner = this.add.circle(mx, my, 15, 0xff9f1c, 0.55).setDepth(3);
+        const blazeGlow = this.add
+          .image(mx, my, 'glow_soft')
+          .setScale(2.0)
+          .setTint(0xff6b35)
+          .setAlpha(0.45)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(4);
+        this.roomGroup.add(blaze);
+        this.roomGroup.add(blazeInner);
+        this.roomGroup.add(blazeGlow);
+        this.tweens.add({
+          targets: [blaze, blazeInner, blazeGlow],
+          alpha: 0,
+          scale: 0.85,
+          delay: 220,
+          duration: 220,
+          ease: 'Quad.Out',
+          onComplete: () => {
+            blaze.destroy();
+            blazeInner.destroy();
+            blazeGlow.destroy();
+          },
+        });
+
+        if (!dealDamage) return;
+        for (const e of [...this.activeEnemies]) {
+          if (e.sprite.active && Phaser.Math.Distance.Between(mx, my, e.sprite.x, e.sprite.y) <= 44) {
+            this.damageEnemy(e, 6);
+          }
+        }
+      },
+    });
+  }
+
+  private triggerStarBomb(x: number, y: number, visualOnly = false): void {
     SoundSystem.playExplosion();
     this.cameras.main.shake(180, 0.014);
 
@@ -4091,6 +4506,9 @@ export class GameScene extends Phaser.Scene {
         onComplete: () => piece.destroy(),
       });
     }
+
+    // A teammate's bomb only shows here; their own game applies the damage and breaks the walls
+    if (visualOnly) return;
 
     for (const e of [...this.activeEnemies]) {
       if (e.sprite.active && Phaser.Math.Distance.Between(x, y, e.sprite.x, e.sprite.y) <= 68) {
@@ -4154,6 +4572,69 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
+  // One ~100ms pulse of an ally's flamethrower / prism beam, repeated by the owner's broadcastHeldWeapon while the button is held
+  private spawnRemoteHeldWeaponFx(x: number, y: number, angle: number, style: 'flamethrower' | 'beam_prism', range: number): void {
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const step = style === 'flamethrower' ? 4 : 3;
+    let reach = range;
+    const walls = (this.wallGroup.getChildren() as Phaser.GameObjects.Rectangle[]).filter((wl) => wl.active);
+    for (let d = 8; d <= range; d += step) {
+      const px = x + cos * d;
+      const py = y + sin * d;
+      if (px < 17 || px > this.roomWidthPx - 17 || py < 17 || py > this.roomHeightPx - 17) {
+        reach = d;
+        break;
+      }
+      if (walls.some((wl) => Math.abs(px - wl.x) < 8.5 && Math.abs(py - wl.y) < 8.5)) {
+        reach = d;
+        break;
+      }
+    }
+
+    if (style === 'beam_prism') {
+      const endX = x + cos * reach;
+      const endY = y + sin * reach;
+      const gfx = this.add.graphics().setDepth(12);
+      this.roomGroup.add(gfx);
+      gfx.lineStyle(9, 0xff8c1a, 0.32);
+      gfx.lineBetween(x, y, endX, endY);
+      gfx.lineStyle(4.8, 0xffe066, 0.85);
+      gfx.lineBetween(x, y, endX, endY);
+      gfx.lineStyle(2.1, 0xffffff, 1);
+      gfx.lineBetween(x, y, endX, endY);
+      gfx.fillStyle(0xffe066, 0.8);
+      gfx.fillCircle(endX, endY, 5.25);
+      gfx.fillStyle(0xffffff, 1);
+      gfx.fillCircle(endX, endY, 2.7);
+      this.spawnFireParticles(endX, endY, 1);
+      this.tweens.add({ targets: gfx, alpha: 0, duration: 130, onComplete: () => gfx.destroy() });
+      return;
+    }
+
+    const flameColors = [0xff4500, 0xff6b35, 0xff9f1c, 0xffe066];
+    for (let i = 0; i < 5; i++) {
+      const a = angle + Phaser.Math.FloatBetween(-0.2, 0.2);
+      const travel = Math.max(12, reach * Phaser.Math.FloatBetween(0.75, 1.0));
+      const p = this.add
+        .image(x + Math.cos(a) * 8, y + Math.sin(a) * 8, i % 2 === 0 ? 'particle_spark' : 'particle_star')
+        .setTint(flameColors[Math.floor(Math.random() * flameColors.length)])
+        .setScale(Phaser.Math.FloatBetween(1.1, 1.5))
+        .setDepth(13)
+        .setAlpha(0.95);
+      this.tweens.add({
+        targets: p,
+        x: x + Math.cos(a) * travel,
+        y: y + Math.sin(a) * travel,
+        scale: 0.45,
+        alpha: 0,
+        duration: Phaser.Math.Between(200, 310),
+        ease: 'Quad.easeOut',
+        onComplete: () => p.destroy(),
+      });
+    }
+  }
+
   private spawnWeaponAttack(
     x: number,
     y: number,
@@ -4188,6 +4669,10 @@ export class GameScene extends Phaser.Scene {
     }
 
     const w = WEAPONS[weaponId];
+    if (!isLocal && w && (w.style === 'flamethrower' || w.style === 'beam_prism')) {
+      this.spawnRemoteHeldWeaponFx(x, y, angle, w.style, w.range);
+      return;
+    }
     if (weaponId === 'frost_needle' && w) {
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
@@ -4499,6 +4984,7 @@ export class GameScene extends Phaser.Scene {
               const targetX = Phaser.Math.Clamp(e.sprite.x + Math.cos(pullA) * pullDist, minX, Math.max(minX, this.roomWidthPx - 22));
               const targetY = Phaser.Math.Clamp(e.sprite.y + Math.sin(pullA) * pullDist, 22, Math.max(22, this.roomHeightPx - 22));
               if (pullDist > 0) {
+                this.sendEnemyMove(e, targetX, targetY);
                 this.tweens.add({
                   targets: e.sprite,
                   x: targetX,
@@ -5024,11 +5510,14 @@ export class GameScene extends Phaser.Scene {
     }
     enemy.hitFlashMs = 120;
     enemy.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+    enemy.fxTinted = true;
+    enemy.lastLocalHitAt = performance.now();
     SoundSystem.playHit();
     this.spawnParticles(enemy.sprite.x, enemy.sprite.y, 0xf49ac1, 4);
 
     if (!this.isRoomAuthority()) {
       enemy.hp = Math.max(0, enemy.hp - dmg);
+      const status = this.getEnemyStatusSnapshot(enemy);
       net.broadcastInteract({
         peerId: this.playerState.id,
         gx: this.currentRoom.gx,
@@ -5037,6 +5526,7 @@ export class GameScene extends Phaser.Scene {
         targetId: enemy.uid,
         uses: dmg,
         x: knockbackAngle,
+        ...(Object.keys(status).length > 0 ? { status } : {}),
       });
       return;
     }
@@ -6974,6 +7464,7 @@ export class GameScene extends Phaser.Scene {
           consumeUse(this.playerState.inventory, cometIdx, 1);
           this.cometTrailActiveMs = 240;
           this.cometTrailAccumMs = 20;
+          this.broadcastItemFx('tiny_comet');
         }
       }
     }
@@ -7526,6 +8017,7 @@ export class GameScene extends Phaser.Scene {
           : this.playerState.aimAngle
         : this.getAimAngle();
     this.playerState.aimAngle = angle;
+    this.broadcastHeldWeapon(w.id, angle, delta);
 
     const startX = this.playerSprite.x;
     const startY = this.playerSprite.y;
@@ -7865,6 +8357,7 @@ export class GameScene extends Phaser.Scene {
           : this.playerState.aimAngle
         : this.getAimAngle();
     this.playerState.aimAngle = angle;
+    this.broadcastHeldWeapon(w.id, angle, delta);
 
     const startX = this.playerSprite.x;
     const startY = this.playerSprite.y;
@@ -8502,6 +8995,327 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // ---- What only the room's simulator draws of the enemies' attacks (bosses' beams, arms, thorns, shockwaves; slime puddles) ----
+  private buildBossFx(): NetBossFx | undefined {
+    const fx: NetBossFx = {};
+    const boss = this.activeEnemies.find((e) => e.isBoss && e.sprite.active);
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    if (boss?.defId === 'clockwork_witch' && this.witchLaserState !== 'idle') {
+      fx.w = {
+        s: this.witchLaserState === 'telegraph' ? 1 : 2,
+        a: Math.round(this.witchLaserAngle * 1000) / 1000,
+        ex: r1(this.witchEndX),
+        ey: r1(this.witchEndY),
+      };
+    } else if (boss?.defId === 'withered_everheart' && (this.everheartThorns.length > 0 || this.everheartPulses.length > 0 || this.everheartTetherMs > 0)) {
+      fx.h = {
+        th: this.everheartThorns.map((t) => [Math.round(t.x), Math.round(t.y), Math.round(t.timerMs), t.erupted ? 1 : 0]),
+        pu: this.everheartPulses.map((p) => [Math.round(p.x), Math.round(p.y), r1(p.radius)]),
+        te: this.everheartTetherMs > 0 ? 1 : 0,
+        tx: r1(this.playerSprite.x),
+        ty: r1(this.playerSprite.y),
+      };
+    } else if (boss?.defId === 'nyarlathotep' && (this.nyarArmState !== 'idle' || this.nyarBeamState !== 'idle')) {
+      const arms = ['idle', 'extending', 'holding', 'recoiling'];
+      fx.n = {
+        as: arms.indexOf(this.nyarArmState),
+        aa: Math.round(this.nyarArmAngle * 1000) / 1000,
+        al: r1(this.nyarArmLength),
+        bs: this.nyarBeamState === 'idle' ? 0 : this.nyarBeamState === 'telegraph' ? 1 : 2,
+        ba: Math.round(this.nyarBeamAngle * 1000) / 1000,
+        ex: r1(this.nyarBeamEndX),
+        ey: r1(this.nyarBeamEndY),
+      };
+    }
+    if (this.slimeSplatters.length > 0) {
+      fx.sp = this.slimeSplatters.map((s) => [Math.round(s.x), Math.round(s.y), s.fromEnemy ? 1 : 0, Math.round(s.lifeMs)]);
+    }
+    return Object.keys(fx).length > 0 ? fx : undefined;
+  }
+
+  private applyNetBossFx(fx: NetBossFx | undefined): void {
+    this.netBossFx = fx ?? null;
+    this.netBossFxAt = performance.now();
+    for (const [x, y, fromEnemy, lifeMs] of fx?.sp ?? []) {
+      const known = this.slimeSplatters.some(
+        (s) => !!s.fromEnemy === !!fromEnemy && Math.abs(s.x - x) < 4 && Math.abs(s.y - y) < 4
+      );
+      if (known) continue;
+      this.spawnSlimeSplatter(x, y, !!fromEnemy);
+      this.slimeSplatters[this.slimeSplatters.length - 1].lifeMs = lifeMs;
+    }
+  }
+
+  private clearBossFxState(): void {
+    this.witchGfx?.destroy();
+    this.witchGfx = undefined;
+    this.witchLaserState = 'idle';
+    this.everheartGfx?.destroy();
+    this.everheartGfx = undefined;
+    this.everheartThorns = [];
+    this.everheartPulses = [];
+    this.everheartTetherMs = 0;
+    this.nyarGfx?.destroy();
+    this.nyarGfx = undefined;
+    this.nyarArmState = 'idle';
+    this.nyarBeamState = 'idle';
+    this.netBossFx = null;
+  }
+
+  private distToSegment(px: number, py: number, x0: number, y0: number, x1: number, y1: number): number {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Phaser.Math.Clamp(((px - x0) * dx + (py - y0) * dy) / l2, 0, 1) : 0;
+    return Math.hypot(px - (x0 + t * dx), py - (y0 + t * dy));
+  }
+
+  // Non-simulating peers draw (and get hurt by) the boss attacks the simulator reported
+  private updateFollowerBossFx(delta: number): void {
+    const boss = this.activeEnemies.find((e) => e.isBoss && e.sprite.active);
+    if (!boss) return;
+    const fx = performance.now() - this.netBossFxAt < 500 ? this.netBossFx : null;
+    this.followerBossHitCdMs = Math.max(0, this.followerBossHitCdMs - delta);
+    const px = this.playerSprite.x;
+    const py = this.playerSprite.y;
+    const hurt = (dmg: number) => {
+      if (this.playerState.downed || this.followerBossHitCdMs > 0) return;
+      this.followerBossHitCdMs = 450;
+      this.damagePlayer(dmg);
+    };
+    const bx = boss.sprite.x;
+    const by = boss.sprite.y;
+
+    if (boss.defId === 'clockwork_witch') {
+      if (!this.witchGfx || !this.witchGfx.active) this.witchGfx = this.add.graphics().setDepth(11);
+      const g = this.witchGfx;
+      g.clear();
+      const w = fx?.w;
+      this.witchLaserState = w ? (w.s === 1 ? 'telegraph' : 'sweeping') : 'idle';
+      if (w?.s === 1) {
+        g.lineStyle(1.5, 0xffd275, 0.55);
+        g.lineBetween(bx, by, bx + Math.cos(w.a) * 200, by + Math.sin(w.a) * 200);
+      } else if (w) {
+        g.lineStyle(6, 0xffd275, 0.35);
+        g.lineBetween(bx, by, w.ex, w.ey);
+        g.lineStyle(3, 0xffe066, 0.9);
+        g.lineBetween(bx, by, w.ex, w.ey);
+        g.lineStyle(1.3, 0xffffff, 1);
+        g.lineBetween(bx, by, w.ex, w.ey);
+        g.fillStyle(0xffe066, 0.9);
+        g.fillCircle(w.ex, w.ey, 3);
+        if (this.distToSegment(px, py, bx, by, w.ex, w.ey) < 9) hurt(boss.damage);
+      }
+    } else if (boss.defId === 'withered_everheart') {
+      if (!this.everheartGfx || !this.everheartGfx.active) this.everheartGfx = this.add.graphics().setDepth(8);
+      const g = this.everheartGfx;
+      g.clear();
+      const h = fx?.h;
+      const liveHits = new Set<string>();
+      for (const [x, y, timerMs, erupted] of h?.th ?? []) {
+        if (!erupted) {
+          g.lineStyle(1.5, 0xff47b6, 0.75);
+          g.strokeCircle(x, y, 14);
+          g.fillStyle(0xff47b6, 0.18);
+          g.fillCircle(x, y, 14 * (1 - Math.max(0, timerMs) / 700));
+        } else {
+          const fade = Math.max(0, timerMs / 450);
+          g.fillStyle(0x4c1d95, 0.75 * fade);
+          g.fillCircle(x, y, 14);
+          g.lineStyle(2, 0xff47b6, 0.9 * fade);
+          g.strokeCircle(x, y, 14);
+          const key = `t${x},${y}`;
+          liveHits.add(key);
+          if (!this.followerThornHit.has(key) && !this.playerState.downed && Phaser.Math.Distance.Between(px, py, x, y) <= 14) {
+            this.followerThornHit.add(key);
+            this.damagePlayer(boss.damage);
+          }
+        }
+      }
+      for (const [x, y, radius] of h?.pu ?? []) {
+        const alpha = Math.max(0, 1 - radius / 96);
+        g.lineStyle(3, 0xff47b6, alpha * 0.85);
+        g.strokeCircle(x, y, radius);
+        g.lineStyle(1.2, 0xffffff, alpha * 0.7);
+        g.strokeCircle(x, y, radius);
+        const key = `p${x},${y}`;
+        liveHits.add(key);
+        if (
+          !this.followerThornHit.has(key) &&
+          !this.playerState.downed &&
+          this.dodgeMs <= 0 &&
+          Math.abs(Phaser.Math.Distance.Between(px, py, x, y) - radius) < 6
+        ) {
+          this.followerThornHit.add(key);
+          this.damagePlayer(Math.max(1, boss.damage - 1));
+        }
+      }
+      for (const key of this.followerThornHit) {
+        if (!liveHits.has(key)) this.followerThornHit.delete(key);
+      }
+      if (h?.te) {
+        g.lineStyle(3, 0x7e22ce, 0.55);
+        g.lineBetween(bx, by, h.tx, h.ty);
+        g.lineStyle(1.5, 0xff47b6, 0.95);
+        g.lineBetween(bx, by, h.tx, h.ty);
+      }
+    } else if (boss.defId === 'nyarlathotep') {
+      boss.sprite.setScale(2.3);
+      boss.sprite.setAlpha(0.01);
+      if (!this.nyarGfx || !this.nyarGfx.active) this.nyarGfx = this.add.graphics().setDepth(9);
+      const g = this.nyarGfx;
+      g.clear();
+      this.drawNyarBody(g, bx, by, this.time.now, boss.hitFlashMs > 0);
+      const n = fx?.n;
+      const arms = ['idle', 'extending', 'holding', 'recoiling'] as const;
+      this.nyarArmState = n ? arms[n.as] ?? 'idle' : 'idle';
+      this.nyarBeamState = n ? (n.bs === 1 ? 'telegraph' : n.bs === 2 ? 'sweeping' : 'idle') : 'idle';
+      if (n) {
+        this.nyarArmAngle = n.aa;
+        this.nyarArmLength = n.al;
+        this.nyarBeamAngle = n.ba;
+      }
+      if (n && n.as !== 0 && n.al > 0) {
+        const now = this.time.now;
+        const perpA = n.aa + Math.PI / 2;
+        let prevX = bx;
+        let prevY = by;
+        for (let s = 1; s <= 6; s++) {
+          const frac = s / 6;
+          const curve = Math.sin(frac * Math.PI + now * 0.01) * 10 * (1 - frac * 0.4);
+          const ax = bx + Math.cos(n.aa) * (n.al * frac) + Math.cos(perpA) * curve;
+          const ay = by + Math.sin(n.aa) * (n.al * frac) + Math.sin(perpA) * curve;
+          const thick = Math.max(4, (1 - frac * 0.5) * 11);
+          g.lineStyle(thick + 3, 0x7e22ce, 0.6);
+          g.lineBetween(prevX, prevY, ax, ay);
+          g.lineStyle(thick, 0x05030a, 0.98);
+          g.lineBetween(prevX, prevY, ax, ay);
+          prevX = ax;
+          prevY = ay;
+        }
+        g.fillStyle(0xff8c1a, 0.9);
+        g.fillCircle(prevX, prevY, 6.5);
+        g.fillStyle(0x05030a, 1);
+        g.fillCircle(prevX, prevY, 3.5);
+      }
+      if (n?.bs === 1) {
+        g.lineStyle(2, 0xff8c1a, 0.45);
+        g.lineBetween(bx, by, bx + Math.cos(n.ba) * 260, by + Math.sin(n.ba) * 260);
+      } else if (n?.bs === 2) {
+        g.lineStyle(8, 0xff8c1a, 0.35);
+        g.lineBetween(bx, by, n.ex, n.ey);
+        g.lineStyle(4, 0xffe066, 0.9);
+        g.lineBetween(bx, by, n.ex, n.ey);
+        g.lineStyle(1.8, 0xffffff, 1);
+        g.lineBetween(bx, by, n.ex, n.ey);
+        g.fillStyle(0xff8c1a, 0.9);
+        g.fillCircle(n.ex, n.ey, 4.5);
+        if (this.distToSegment(px, py, bx, by, n.ex, n.ey) < 9) {
+          const activeItem = this.playerState.inventory[this.playerState.activeSlot];
+          const canDeflect =
+            StatusEffectManager.has(this.playerState.statusEffects, 'starward') ||
+            activeItem?.id === 'starcleaver' ||
+            activeItem?.id === 'astral_greatsword' ||
+            hasArtifact(this.playerState.inventory, 'disco_prism') !== -1;
+          if (canDeflect) {
+            if (this.followerBossHitCdMs <= 0) {
+              this.followerBossHitCdMs = 450;
+              SoundSystem.playSwing();
+              this.spawnParticles(px, py, 0x6ef3ff, 8);
+            }
+          } else {
+            hurt(2);
+          }
+        }
+      }
+    }
+  }
+
+  private ensureEnemyBubbleGfx(e: ActiveEnemy): void {
+    if (e.bubbleGfx && e.bubbleGfx.active) return;
+    const g = this.add.graphics().setDepth(11);
+    g.fillStyle(0x6ef3ff, 0.24);
+    g.fillCircle(0, 0, e.isBoss ? 16 : 11);
+    g.lineStyle(1.3, 0xa5f3fc, 0.9);
+    g.strokeCircle(0, 0, e.isBoss ? 16 : 11);
+    g.fillStyle(0xffffff, 0.75);
+    g.fillCircle(-3, -4, 2);
+    this.roomGroup.add(g);
+    e.bubbleGfx = g;
+  }
+
+  // Non-authority peers do not run the enemy AI, so hit flashes, status tints and status particles are driven from the synced timers
+  private updateFollowerEnemyFx(e: ActiveEnemy, delta: number): void {
+    const x = e.sprite.x;
+    const y = e.sprite.y;
+    if (e.hitFlashMs > 0) e.hitFlashMs = Math.max(0, e.hitFlashMs - delta);
+
+    if (e.burningMs > 0) {
+      e.burningMs = Math.max(0, e.burningMs - delta);
+      e.burnFxMs += delta;
+      if (e.burnFxMs >= 85) {
+        e.burnFxMs = 0;
+        this.spawnFireParticles(x, y, 2);
+      }
+    } else {
+      e.burnFxMs = 0;
+    }
+
+    if ((e.frozenMs ?? 0) > 0) {
+      e.frozenMs = Math.max(0, (e.frozenMs ?? 0) - delta);
+      if (e.frozenMs <= 0) {
+        this.shatterEnemyIce(e);
+      } else {
+        if (!e.iceGfx || !e.iceGfx.active) this.drawEnemyIceCube(e, (e.iceHits ?? 0) >= 1);
+        e.iceGfx?.setPosition(x, y);
+      }
+    }
+
+    if (e.bubbledMs > 0) {
+      e.bubbledMs = Math.max(0, e.bubbledMs - delta);
+      if (e.bubbledMs <= 0) {
+        this.popEnemyBubble(e);
+      } else {
+        this.ensureEnemyBubbleGfx(e);
+        e.bubbleGfx?.setPosition(x, y);
+      }
+    }
+
+    if ((e.windSlowMs ?? 0) > 0) e.windSlowMs = Math.max(0, (e.windSlowMs ?? 0) - delta);
+    if ((e.frostSlowMs ?? 0) > 0) e.frostSlowMs = Math.max(0, (e.frostSlowMs ?? 0) - delta);
+    if (e.slowedMs > 0) {
+      e.slowedMs = Math.max(0, e.slowedMs - delta);
+      if (Math.abs(e.targetVx ?? 0) > 4 || Math.abs(e.targetVy ?? 0) > 4) {
+        e.slowFxMs = (e.slowFxMs ?? 0) + delta;
+        if (e.slowFxMs >= 140) {
+          e.slowFxMs = 0;
+          this.spawnSlimeDropParticle(x, y);
+        }
+      }
+    } else {
+      e.slowFxMs = 0;
+    }
+
+    if (e.hitFlashMs > 0) {
+      e.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+      e.fxTinted = true;
+    } else if (e.netTint !== undefined) {
+      e.sprite.setTint(e.netTint).setTintMode(Phaser.TintModes.MULTIPLY);
+      e.fxTinted = true;
+    } else if (e.slowedMs > 0) {
+      e.sprite.setTint(0x55ff88).setTintMode(Phaser.TintModes.MULTIPLY);
+      e.fxTinted = true;
+    } else if ((e.frostSlowMs ?? 0) > 0 || (e.windSlowMs ?? 0) > 0) {
+      e.sprite.setTint(0x7dd3fc).setTintMode(Phaser.TintModes.MULTIPLY);
+      e.fxTinted = true;
+    } else if (e.fxTinted) {
+      e.sprite.clearTint();
+      if (e.defId === 'tutorial_dummy') e.sprite.setTint(0xd4a373);
+      else if (e.isElite) e.sprite.setTint(0xffd275);
+      e.fxTinted = false;
+    }
+  }
+
   private updateEnemies(time: number, delta: number): void {
     const hasBuzzingEnemy = this.activeEnemies.some(
       (e) =>
@@ -8522,6 +9336,7 @@ export class GameScene extends Phaser.Scene {
         e.sprite.setVelocity(0, 0);
         e.sprite.setFrame(Math.floor(time / 280) % 2);
         e.sprite.setDepth(6 + (e.sprite.y + 4) / 1000);
+        this.updateFollowerEnemyFx(e, delta);
         if (e.targetX !== undefined && e.targetY !== undefined) {
           const leadSec = Math.min(0.08, Math.max(0, (nowPerf - (e.lastSyncAt ?? nowPerf)) / 1000));
           const predX = e.targetX + (e.targetVx ?? 0) * leadSec;
@@ -8554,6 +9369,7 @@ export class GameScene extends Phaser.Scene {
           }
         }
       }
+      this.updateFollowerBossFx(delta);
       return;
     }
 
@@ -8638,17 +9454,8 @@ export class GameScene extends Phaser.Scene {
 
       if (e.bubbledMs > 0) {
         e.bubbledMs -= delta;
-        if (!e.bubbleGfx || !e.bubbleGfx.active) {
-          e.bubbleGfx = this.add.graphics().setDepth(11);
-          e.bubbleGfx.fillStyle(0x6ef3ff, 0.24);
-          e.bubbleGfx.fillCircle(0, 0, e.isBoss ? 16 : 11);
-          e.bubbleGfx.lineStyle(1.3, 0xa5f3fc, 0.9);
-          e.bubbleGfx.strokeCircle(0, 0, e.isBoss ? 16 : 11);
-          e.bubbleGfx.fillStyle(0xffffff, 0.75);
-          e.bubbleGfx.fillCircle(-3, -4, 2);
-          this.roomGroup.add(e.bubbleGfx);
-        }
-        e.bubbleGfx.setPosition(e.sprite.x, e.sprite.y);
+        this.ensureEnemyBubbleGfx(e);
+        e.bubbleGfx?.setPosition(e.sprite.x, e.sprite.y);
         if (e.bubbledMs <= 0) {
           this.popEnemyBubble(e);
         } else {
@@ -9547,6 +10354,11 @@ export class GameScene extends Phaser.Scene {
       e.sprite.setVelocity(0, 0);
     }
 
+    this.drawNyarBody(gfx, bx, by, now, isHit);
+    this.updateNyarlathoteAttacks(e, angle, delta, gfx, bx, by, now);
+  }
+
+  private drawNyarBody(gfx: Phaser.GameObjects.Graphics, bx: number, by: number, now: number, isHit: boolean): void {
     // 1. Draw 12 whip-like undulating black tentacles radiating in every direction
     for (let t = 0; t < 12; t++) {
       const baseA = (Math.PI * 2 * t) / 12 + Math.sin(now * 0.0011 + t * 0.7) * 0.22;
@@ -9670,6 +10482,17 @@ export class GameScene extends Phaser.Scene {
     gfx.fillStyle(0xffe066, 0.95);
     gfx.fillCircle(bx, by - 2, heartPulse * 0.45);
 
+  }
+
+  private updateNyarlathoteAttacks(
+    e: ActiveEnemy,
+    angle: number,
+    delta: number,
+    gfx: Phaser.GameObjects.Graphics,
+    bx: number,
+    by: number,
+    now: number
+  ): void {
     // 5. Enormous Curving Grabbing Tentacle-Arm attack
     this.nyarArmCooldownMs = Math.max(0, this.nyarArmCooldownMs - delta);
     if (this.nyarArmState === 'idle' && this.nyarArmCooldownMs <= 0 && this.nyarBeamState === 'idle') {
@@ -9837,6 +10660,8 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
+      this.nyarBeamEndX = endX;
+      this.nyarBeamEndY = endY;
       gfx.lineStyle(8, 0xff8c1a, 0.35);
       gfx.lineBetween(bx, by, endX, endY);
       gfx.lineStyle(4, 0xffe066, 0.9);
@@ -10198,6 +11023,8 @@ export class GameScene extends Phaser.Scene {
           }
         }
 
+        this.witchEndX = endX;
+        this.witchEndY = endY;
         this.witchGfx.lineStyle(6, 0xffd275, 0.35);
         this.witchGfx.lineBetween(bx, by, endX, endY);
         this.witchGfx.lineStyle(3, 0xffe066, 0.9);
@@ -10477,7 +11304,7 @@ export class GameScene extends Phaser.Scene {
       p.lifeMs -= delta;
       if (p.lifeMs <= 0 || !p.sprite.active) {
         if (p.starBomb && p.sprite.active) {
-          this.triggerStarBomb(p.sprite.x, p.sprite.y);
+          this.triggerStarBomb(p.sprite.x, p.sprite.y, !!(p.fromRemoteEvent || p.netSynced));
         } else if (p.sporeBurst && p.sprite.active) {
           this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
         } else if (p.slimeSplatter && !p.fromPlayer && p.sprite.active) {
@@ -10781,7 +11608,7 @@ export class GameScene extends Phaser.Scene {
 
       if (hitSolid) {
         if (p.starBomb) {
-          this.triggerStarBomb(p.sprite.x, p.sprite.y);
+          this.triggerStarBomb(p.sprite.x, p.sprite.y, !!(p.fromRemoteEvent || p.netSynced));
         } else if (p.starShatter) {
           const spd = Math.hypot(p.vx, p.vy) || 1;
           const sx = p.sprite.x - (p.vx / spd) * 4;
@@ -12379,18 +13206,33 @@ export class GameScene extends Phaser.Scene {
         vis.label.setPosition(vis.sprite.x, vis.sprite.y - 16);
         vis.label.setVisible(!settingsSystem.current.hideUsernames);
 
-        // Spread burning on direct contact with another player (preserving remaining duration)
-        if (!this.playerState.downed && !st.downed) {
-          const remoteBurn = st.statusEffects.find((e) => e.id === 'burning' && e.remainingMs > 0);
-          if (remoteBurn) {
-            if (Math.random() < delta / 90) {
-              this.spawnFireParticles(vis.sprite.x, vis.sprite.y, 1);
-            }
-            if (Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, st.x, st.y) < 14) {
-              const localBurn = this.playerState.statusEffects.find((e) => e.id === 'burning');
-              if (!localBurn) {
-                StatusEffectManager.addEffect(this.playerState.statusEffects, 'burning', remoteBurn.remainingMs);
-              }
+        if (!isRipAnimating) {
+          const remoteGiant = !st.downed && StatusEffectManager.has(st.statusEffects, 'giant');
+          vis.sprite.setScale(remoteGiant ? 1.85 : 1);
+        }
+        const flashLeft = this.remoteHitFlashMs.get(peerId) ?? 0;
+        if (flashLeft > 0) {
+          this.remoteHitFlashMs.set(peerId, flashLeft - delta);
+          vis.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+        } else if (!st.downed && StatusEffectManager.has(st.statusEffects, 'sluggish')) {
+          vis.sprite.setTint(0x55ff88).setTintMode(Phaser.TintModes.MULTIPLY);
+        } else if (vis.sprite.isTinted) {
+          vis.sprite.clearTint();
+        }
+
+        // Burning allies shed fire; standing next to one spreads it (unless either of you is down)
+        const remoteBurn = !st.downed ? st.statusEffects.find((e) => e.id === 'burning' && e.remainingMs > 0) : undefined;
+        if (remoteBurn) {
+          if (Math.random() < delta / 85) {
+            this.spawnFireParticles(vis.sprite.x, vis.sprite.y, 2);
+          }
+          if (
+            !this.playerState.downed &&
+            Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, st.x, st.y) < 14
+          ) {
+            const localBurn = this.playerState.statusEffects.find((e) => e.id === 'burning');
+            if (!localBurn) {
+              StatusEffectManager.addEffect(this.playerState.statusEffects, 'burning', remoteBurn.remainingMs);
             }
           }
         }
@@ -12404,7 +13246,7 @@ export class GameScene extends Phaser.Scene {
     this.netSyncTimerMs += delta;
     if (this.netSyncTimerMs >= 45) {
       this.netSyncTimerMs = 0;
-      net.broadcastPlayerState(this.playerState);
+      net.broadcastPlayerState({ ...this.playerState, projectiles: this.getOwnProjectilesForSync() });
 
       if (this.isRoomAuthority()) {
         net.broadcastRoomSync({
@@ -12423,10 +13265,12 @@ export class GameScene extends Phaser.Scene {
               vy: b ? Math.round(b.velocity.y) : 0,
               hp: e.hp,
               alive: e.hp > 0,
+              ...this.getEnemyStatusSnapshot(e),
+              ...(this.getEnemySyncTint(e) !== undefined ? { tn: this.getEnemySyncTint(e) } : {}),
             };
           }),
           projectiles: this.projectiles
-            .filter((p) => p.sprite.active)
+            .filter((p) => p.sprite.active && !p.fromPlayer)
             .map((p) => ({
               uid: p.uid,
               gx: this.currentRoom.gx,
@@ -12445,6 +13289,7 @@ export class GameScene extends Phaser.Scene {
               spinSpeed: p.spinSpeed,
               rotateToVelocity: p.rotateToVelocity,
             })),
+          fx: this.buildBossFx(),
         });
       }
     }
