@@ -1,4 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 
 export type SteamAchievementId =
   | 'ACH_FIRST_BLOOD'
@@ -90,7 +91,7 @@ export function isVegaOsBuild(): boolean {
 }
 
 export function isSmartphoneControllerClientBuild(): boolean {
-  if (isSteamworksBuild() || isVegaOsBuild()) return false;
+  if (isSteamworksBuild() || isVegaOsBuild() || isKaiOsBuild()) return false;
   if (import.meta.env.VITE_DESKTOP === 'true') return false;
   if (import.meta.env.VITE_ANDROID_TV === 'true') return false;
   if (typeof window !== 'undefined') {
@@ -239,6 +240,8 @@ class SteamSystem {
   }
 
   public isAvatarDlcUnlocked(): boolean {
+    // KaiOS has no paid expansion: skins and pets are gated one by one through the lootbox instead.
+    if (isKaiOsBuild()) return true;
     if (hasAdminMasterUnlock()) return true;
     return (isSteamworksBuild() || isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild()) && this._hasAvatarDlc;
   }

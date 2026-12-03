@@ -1,0 +1,42 @@
+{
+  "lang": "en-US",
+  "id": "glimmerdeep",
+  "name": "Glimmerdeep",
+  "short_name": "Glimmerdeep",
+  "categories": ["games"],
+  "description": "A cozy 16-bit dungeon roguelike. Battle through the glimmering depths solo or online with friends, and unlock skins and pets in weekly lootboxes.",
+  "icons": [
+    {
+      "src": "/icons/glimmerdeep_56.png",
+      "type": "image/png",
+      "sizes": "56x56"
+    },
+    {
+      "src": "/icons/glimmerdeep_112.png",
+      "type": "image/png",
+      "sizes": "112x112"
+    }
+  ],
+  "start_url": "/index.html",
+  "display": "fullscreen",
+  "theme_color": "#0e0c21",
+  "background_color": "#0b0917",
+  "orientation": "portrait-primary",
+  "b2g_features": {
+    "version": "__KAIOS_VERSION__",
+    "subtitle": "Cozy 16-bit dungeon roguelike",
+    "origin": "glimmerdeep",
+    "developer": {
+      "name": "Orion Studio",
+      "url": "https://orion-studio-ca.github.io"
+    },
+    "focus_color": "#9d7ce8",
+    "cursor": false,
+    "permissions": {
+      "audio-channel-content": {}
+    },
+    "dependencies": {
+      "ads-sdk": "1.5.8"
+    }
+  }
+}

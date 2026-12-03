@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { addOutlinedPixelText, addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
+import { kaiAds } from '../kaios/KaiAds';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { recordGameFinished } from '../kaios/KaiOsProgress';
 import { net } from '../systems/MultiplayerSystem';
 import { getMenuViewportWidth, setupMenuViewport } from '../utils/TvLayout';
 
@@ -33,12 +36,17 @@ const CREDIT_LINES: CreditLine[] = [
 ];
 
 export class CreditsScene extends Phaser.Scene {
+  // A finished (victorious) run counts as a game end; its ad waits for the credits to roll out.
+  private adDue = false;
+
   constructor() {
     super({ key: 'CreditsScene' });
   }
 
   create(): void {
-    setupMenuViewport(this);
+    setupMenuViewport(this, 'center');
+    if (isKaiOsBuild()) this.cameras.main.setBackgroundColor(0x000000);
+    this.adDue = isKaiOsBuild() && recordGameFinished();
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('credits');
 
@@ -59,19 +67,21 @@ export class CreditsScene extends Phaser.Scene {
 
   private showLine(index: number): void {
     if (index >= CREDIT_LINES.length) {
-      this.time.delayedCall(500, () => {
+      this.time.delayedCall(500, async () => {
         net.disconnect();
         SoundSystem.setMusicTrack('menu');
+        if (this.adDue) await kaiAds.showFullscreen('game_end');
         this.scene.start('MenuScene');
       });
       return;
     }
 
     const line = CREDIT_LINES[index];
+    const wrapW = isKaiOsBuild() ? 220 : 300;
     const targets =
       line.borderColor !== undefined
-        ? addOutlinedPixelText(this, 180, 135, line.text, line.size, line.color, line.borderColor, 0.5, 0.5, 300).texts
-        : [addPixelText(this, 180, 135, line.text, line.size, line.color, 0.5, 0.5, 300)];
+        ? addOutlinedPixelText(this, 180, 135, line.text, line.size, line.color, line.borderColor, 0.5, 0.5, wrapW).texts
+        : [addPixelText(this, 180, 135, line.text, line.size, line.color, 0.5, 0.5, wrapW)];
     for (const t of targets) t.setAlpha(0);
 
     this.tweens.add({

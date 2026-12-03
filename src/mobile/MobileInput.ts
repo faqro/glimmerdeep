@@ -1,3 +1,4 @@
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { settingsSystem } from '../systems/SettingsSystem';
 
 export type NavDir = 'up' | 'down' | 'left' | 'right';
@@ -40,8 +41,15 @@ export function isMobileBuild(): boolean {
   return false;
 }
 
-export function isMobileMode(): boolean {
+// True when the DOM touch shell (on-screen sticks, buttons and HUD) is active.
+export function usesTouchShell(): boolean {
   return isMobileBuild() && settingsSystem.current.mobileControls;
+}
+
+// True when gameplay and menu input come from the shared virtual-input state rather than the keyboard,
+// mouse and gamepad: the touch shell, or the KaiOS keypad (which has no touch shell and keeps the Phaser HUD).
+export function isMobileMode(): boolean {
+  return usesTouchShell() || isKaiOsBuild();
 }
 
 class MobileInputState {
@@ -52,6 +60,10 @@ class MobileInputState {
   public dpadAngle = 0;
   public dpadDirX = 0;
   public dpadDirY = 0;
+
+  // Set by GameScene so the KaiOS keypad knows whether OK means "attack" or "select".
+  public gameSceneActive = false;
+  public gameplayActive = false;
 
   private dodgeQueued = false;
   private attackQueued = false;

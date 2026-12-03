@@ -2,10 +2,12 @@ import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { ALL_PETS, getSavedPetId, PET_STORAGE_KEY } from '../data/pets';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { isPetUnlocked } from '../kaios/KaiOsProgress';
 import { isMobileMode, NavDir } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { steamSystem } from '../systems/SteamSystem';
-import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport, addScreenBackdrop } from '../utils/TvLayout';
 
 const PETS_PER_PAGE = 12; // 4 cols x 3 rows
 
@@ -30,6 +32,9 @@ const PET_OPTIONS: PetOptionEntry[] = [
 
 export class PetScene extends Phaser.Scene {
   private page = 0;
+  private cols = 4;
+  private gridTop = 0;
+  private rowStep = 56;
   private selectedId = 'none';
   private focusArea: 'grid' | 'nav' = 'grid';
   private gridFocusIdx = 0;
@@ -38,6 +43,7 @@ export class PetScene extends Phaser.Scene {
   private gridContainer!: Phaser.GameObjects.Container;
   private cards: Array<{
     id: string;
+    locked: boolean;
     bg: Phaser.GameObjects.Rectangle;
     sprite?: Phaser.GameObjects.Sprite;
     label: Phaser.GameObjects.BitmapText;
@@ -61,7 +67,7 @@ export class PetScene extends Phaser.Scene {
   }
 
   create(): void {
-    setupMenuViewport(this);
+    setupMenuViewport(this, true);
     this.page = 0;
     this.focusArea = 'grid';
     this.gridFocusIdx = 0;
@@ -75,23 +81,41 @@ export class PetScene extends Phaser.Scene {
       this.gridFocusIdx = idx % PETS_PER_PAGE;
     }
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
+    addScreenBackdrop(this, 0x0e0c21);
 
-    addPixelText(this, 16, 16, 'PET BROWSER', 16, 0xf49ac1, 0, 0.5);
-    this.currentTxt = addPixelText(this, 344, 16, '', 8, 0x66ffd9, 1, 0.5);
+    // KaiOS is portrait: 3 columns x 4 rows, description line above the nav row at the bottom.
+    const kos = isKaiOsBuild();
+    const h = this.scale.height;
+    this.cols = kos ? 3 : 4;
+    this.gridTop = 38;
+    const navY = kos ? h - 16 : 248;
+    this.rowStep = kos ? Math.floor((navY - 40 - this.gridTop) / 4) : 56;
 
-    this.add.rectangle(180, 124, 336, 176, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    addPixelText(this, kos ? 8 : 16, kos ? 14 : 16, kos ? 'PETS' : 'PET BROWSER', 16, 0xf49ac1, 0, 0.5);
+    this.currentTxt = addPixelText(this, kos ? 232 : 344, kos ? 14 : 16, '', 8, 0x66ffd9, 1, 0.5);
+
+    if (kos) {
+      this.add
+        .rectangle(120, this.gridTop + (this.rowStep * 4) / 2 - 2, 232, this.rowStep * 4 + 2, 0x181430)
+        .setStrokeStyle(2, 0x5d4e9e);
+    } else {
+      this.add.rectangle(180, 124, 336, 176, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    }
     this.gridContainer = this.add.container(0, 0);
 
-    this.descTxt = addPixelText(this, 180, 222, '', 8, 0xb8a1ff, 0.5, 0.5, 332);
+    this.descTxt = kos
+      ? addPixelText(this, 120, navY - 22, '', 8, 0xb8a1ff, 0.5, 0.5, 230)
+      : addPixelText(this, 180, 222, '', 8, 0xb8a1ff, 0.5, 0.5, 332);
 
-    this.prevBtn = this.add.image(56, 248, 'ui_btn').setDisplaySize(68, 18);
-    this.prevTxt = addPixelText(this, 56, 248, '< PREV', 8, 0xffffff, 0.5, 0.5);
-    this.pageTxt = addPixelText(this, 134, 248, '1 / 1', 8, 0xb8a1ff, 0.5, 0.5);
-    this.nextBtn = this.add.image(212, 248, 'ui_btn').setDisplaySize(68, 18);
-    this.nextTxt = addPixelText(this, 212, 248, 'NEXT >', 8, 0xffffff, 0.5, 0.5);
-    this.backBtn = this.add.image(306, 248, 'ui_btn').setDisplaySize(76, 18);
-    this.backTxt = addPixelText(this, 306, 248, 'BACK', 8, 0xffffff, 0.5, 0.5);
+    const navX = kos ? [38, 97, 156, 212] : [56, 134, 212, 306];
+    const navW = kos ? [60, 0, 60, 40] : [68, 0, 68, 76];
+    this.prevBtn = this.add.image(navX[0], navY, 'ui_btn').setDisplaySize(navW[0], 18);
+    this.prevTxt = addPixelText(this, navX[0], navY, '< PREV', 8, 0xffffff, 0.5, 0.5);
+    this.pageTxt = addPixelText(this, navX[1], navY, '1 / 1', 8, 0xb8a1ff, 0.5, 0.5);
+    this.nextBtn = this.add.image(navX[2], navY, 'ui_btn').setDisplaySize(navW[2], 18);
+    this.nextTxt = addPixelText(this, navX[2], navY, 'NEXT >', 8, 0xffffff, 0.5, 0.5);
+    this.backBtn = this.add.image(navX[3], navY, 'ui_btn').setDisplaySize(navW[3], 18);
+    this.backTxt = addPixelText(this, navX[3], navY, 'BACK', 8, 0xffffff, 0.5, 0.5);
 
     const onPrev = () => {
       if (this.page > 0) {
@@ -172,7 +196,7 @@ export class PetScene extends Phaser.Scene {
     if (this.focusArea === 'grid') {
       const card = this.cards[this.gridFocusIdx];
       if (card) {
-        this.selectPet(card.id);
+        this.selectPet(card.id, card.locked);
       }
     } else {
       if (this.navFocusIdx === 0) onPrev();
@@ -181,7 +205,11 @@ export class PetScene extends Phaser.Scene {
     }
   }
 
-  private selectPet(id: string): void {
+  private selectPet(id: string, locked = false): void {
+    if (locked) {
+      SoundSystem.playHit();
+      return;
+    }
     this.selectedId = id;
     try {
       localStorage.setItem(PET_STORAGE_KEY, id);
@@ -198,18 +226,18 @@ export class PetScene extends Phaser.Scene {
     const count = this.cards.length;
     if (this.focusArea === 'grid') {
       if (dir === 'left') {
-        if (this.gridFocusIdx % 4 > 0) this.gridFocusIdx--;
+        if (this.gridFocusIdx % this.cols > 0) this.gridFocusIdx--;
       } else if (dir === 'right') {
-        if (this.gridFocusIdx % 4 < 3 && this.gridFocusIdx + 1 < count) this.gridFocusIdx++;
+        if (this.gridFocusIdx % this.cols < this.cols - 1 && this.gridFocusIdx + 1 < count) this.gridFocusIdx++;
       } else if (dir === 'up') {
-        if (this.gridFocusIdx - 4 >= 0) {
-          this.gridFocusIdx -= 4;
+        if (this.gridFocusIdx - this.cols >= 0) {
+          this.gridFocusIdx -= this.cols;
         } else {
           this.focusArea = 'nav';
         }
       } else if (dir === 'down') {
-        if (this.gridFocusIdx + 4 < count) {
-          this.gridFocusIdx += 4;
+        if (this.gridFocusIdx + this.cols < count) {
+          this.gridFocusIdx += this.cols;
         } else {
           this.focusArea = 'nav';
         }
@@ -237,12 +265,13 @@ export class PetScene extends Phaser.Scene {
     const slice = PET_OPTIONS.slice(start, start + PETS_PER_PAGE);
 
     slice.forEach((opt, idx) => {
-      const col = idx % 4;
-      const row = Math.floor(idx / 4);
-      const cx = 57 + col * 82;
-      const cy = 66 + row * 56;
+      const col = idx % this.cols;
+      const row = Math.floor(idx / this.cols);
+      const kos = isKaiOsBuild();
+      const cx = kos ? 44 + col * 76 : 57 + col * 82;
+      const cy = kos ? this.gridTop + row * this.rowStep + this.rowStep / 2 : 66 + row * 56;
 
-      const bg = this.add.rectangle(cx, cy, 76, 50, 0x100d24).setStrokeStyle(1, 0x4a3b7d);
+      const bg = this.add.rectangle(cx, cy, kos ? 72 : 76, kos ? this.rowStep - 4 : 50, 0x100d24).setStrokeStyle(1, 0x4a3b7d);
       let sprite: Phaser.GameObjects.Sprite | undefined;
       if (opt.id === 'none') {
         const dash = addPixelText(this, cx, cy - 8, '--', 16, 0x7e71b8, 0.5, 0.5);
@@ -251,15 +280,20 @@ export class PetScene extends Phaser.Scene {
         sprite = this.add.sprite(cx, cy - 8, `pet_${opt.id}`, 0).setScale(1.75 * (opt.scale ?? 1));
       }
       const label = addPixelText(this, cx, cy + 15, opt.label, 8, 0xffffff, 0.5, 0.5, 72);
+      const locked = isKaiOsBuild() && opt.id !== 'none' && !isPetUnlocked(opt.id);
 
       bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
         this.focusArea = 'grid';
         this.gridFocusIdx = idx;
-        this.selectPet(opt.id);
+        this.selectPet(opt.id, locked);
       });
 
       this.gridContainer.add(sprite ? [bg, sprite, label] : [bg, label]);
-      this.cards.push({ id: opt.id, bg, sprite, label });
+      if (locked && sprite) {
+        sprite.setTint(0x2a2447).setTintMode(Phaser.TintModes.FILL);
+        this.gridContainer.add(this.add.image(cx, cy - 8, 'ui_lock').setScale(1.5));
+      }
+      this.cards.push({ id: opt.id, locked, bg, sprite, label });
     });
 
     this.pageTxt.setText(`${this.page + 1} / ${totalPages}`);
@@ -274,7 +308,7 @@ export class PetScene extends Phaser.Scene {
 
     const focusedCard = this.focusArea === 'grid' ? this.cards[this.gridFocusIdx] : undefined;
     const descTarget = PET_OPTIONS.find((p) => p.id === (focusedCard?.id ?? this.selectedId));
-    this.descTxt.setText(descTarget?.description ?? '');
+    this.descTxt.setText(focusedCard?.locked ? 'LOCKED - FIND IT IN A LOOTBOX' : (descTarget?.description ?? ''));
 
     const showNavFocus = this.focusArea === 'nav';
     this.cards.forEach((c, idx) => {
@@ -288,7 +322,7 @@ export class PetScene extends Phaser.Scene {
         c.label.setTint(0x66ffd9);
       } else {
         c.bg.setStrokeStyle(1, 0x4a3b7d);
-        c.label.setTint(0xffffff);
+        c.label.setTint(c.locked ? 0x8a82a8 : 0xffffff);
       }
     });
 

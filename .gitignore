@@ -16,9 +16,13 @@ node_modules
 dist
 dist-ssr
 dist-mobile
+dist-kaios
 release-electron
 release-artifacts
 steam-build
+
+# KaiAds SDK loader, downloaded at build time (see .github/workflows/kaios-release.yml)
+kaios/vendor
 
 # Local environment and editor files
 *.local

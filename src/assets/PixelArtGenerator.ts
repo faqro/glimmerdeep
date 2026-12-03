@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { ALL_PETS, PetDef } from '../data/pets';
 import { DLC_CHARACTERS, DlcCharacterId, PLAYER_PALETTES } from '../data/palettes';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { PlayerPalette } from '../types/game';
 
 /**
@@ -24,6 +25,61 @@ export class PixelArtGenerator {
     this.generateEnemySprites();
     this.generateBossSprites();
     this.generatePetSprites();
+    if (isKaiOsBuild()) this.generateKaiOsIcons();
+  }
+
+  // Lock overlay for skins/pets that are still locked, and the lootbox chest (KaiOS build only).
+  private generateKaiOsIcons(): void {
+    const lock = this.createCanvas('ui_lock', 11, 13);
+    this.drawGrid(
+      lock.ctx,
+      0,
+      0,
+      [
+        '...ooooo...',
+        '..oLLLLLo..',
+        '.oLLoooLLo.',
+        '.oLo...oLo.',
+        '.oLo...oLo.',
+        '.oLo...oLo.',
+        'ooooooooooo',
+        'oGGGGGGGGGo',
+        'oGGGGKGGGGo',
+        'oGGGKKKGGGo',
+        'oGGGGKGGGGo',
+        'oGGGGGGGGGo',
+        'ooooooooooo',
+      ],
+      { o: '#0b0917', L: '#c9c3e8', G: '#ffd166', K: '#0b0917' }
+    );
+    lock.tex.refresh();
+
+    const chestRows = [
+      '..oooooooooooooooo..',
+      '.oLLLLLLLLLLLLLLLLo.',
+      'oLLLLLLLLLLLLLLLLLLo',
+      'oLLLLLLLLLLLLLLLLLLo',
+      'oBBBBBBBBGGBBBBBBBBo',
+      'oooooooooGGooooooooo',
+      'oWWWWWWWWGGWWWWWWWWo',
+      'oWWWWWWWWGGWWWWWWWWo',
+      'oWWWWWWWWWWWWWWWWWWo',
+      'oWWWWWWWWWWWWWWWWWWo',
+      'oWWWWWWWWWWWWWWWWWWo',
+      'oWWWWWWWWWWWWWWWWWWo',
+      'oWWWWWWWWWWWWWWWWWWo',
+      'oBBBBBBBBBBBBBBBBBBo',
+      '.oooooooooooooooooo.',
+    ];
+    const chest = this.createCanvas('kaios_chest', 20, 15);
+    this.drawGrid(chest.ctx, 0, 0, chestRows, {
+      o: '#0b0917',
+      L: '#b8742e',
+      B: '#6b3d17',
+      G: '#ffd166',
+      W: '#9a5b21',
+    });
+    chest.tex.refresh();
   }
 
   private createCanvas(key: string, w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: Phaser.Textures.CanvasTexture } {

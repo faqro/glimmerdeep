@@ -8,6 +8,10 @@ import { ROOM_TEMPLATES } from '../data/roomTemplates';
 import { WEAPONS } from '../data/weapons';
 import { SoundSystem } from '../audio/SoundSystem';
 import { isMobileMode, mobileInput } from '../mobile/MobileInput';
+import { kaiAds } from '../kaios/KaiAds';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { getKaiOsHeight, getKaiOsRoomView, KAIOS_W } from '../kaios/KaiOsLayout';
+import { isAdDueAfterNextGame } from '../kaios/KaiOsProgress';
 import { getControlActionText } from '../systems/ControlHints';
 import { DungeonGenerator, GeneratedFloor } from '../systems/DungeonGenerator';
 import { inputSystem, localCoopSession } from '../systems/InputSystem';
@@ -549,6 +553,9 @@ export class GameScene extends Phaser.Scene {
     }
     this.transitioningLevel = false;
     this.paused = false;
+    if (isKaiOsBuild() && data.resetRun && isAdDueAfterNextGame()) {
+      kaiAds.preload();
+    }
     this.testSpawnCooldownMs = 0;
     this.testWaveCount = 4;
     this.l7WhisperStep = 0;
@@ -697,12 +704,21 @@ export class GameScene extends Phaser.Scene {
     const renderScale = this.getRenderScale();
     const targetW = 360 * renderScale;
     const targetH = 270 * renderScale;
-    if (this.scale.width !== targetW || this.scale.height !== targetH) {
+    if (isKaiOsBuild()) {
+      // Portrait phone: the room fills a square window between the health bar (top) and inventory bar (bottom).
+      const view = getKaiOsRoomView();
+      if (this.scale.width !== KAIOS_W || this.scale.height !== getKaiOsHeight()) {
+        this.scale.setGameSize(KAIOS_W, getKaiOsHeight());
+      }
+      this.cameras.main.setViewport(0, view.y, KAIOS_W, view.size);
+    } else if (this.scale.width !== targetW || this.scale.height !== targetH) {
       this.scale.setGameSize(targetW, targetH);
     }
 
     this.physics.world.setBounds(0, 0, 176, 176);
-    this.cameras.main.setZoom((localCoopSession.active ? 0.84 : 1.18) * renderScale);
+    this.cameras.main.setZoom(
+      isKaiOsBuild() ? getKaiOsRoomView().zoom : (localCoopSession.active ? 0.84 : 1.18) * renderScale
+    );
     this.cameras.main.centerOn(88, 88);
     const origShake = this.cameras.main.shake.bind(this.cameras.main);
     this.cameras.main.shake = ((
@@ -987,9 +1003,12 @@ export class GameScene extends Phaser.Scene {
       }
     };
     window.addEventListener('keydown', onWindowKeyDown);
+    mobileInput.gameSceneActive = true;
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       window.removeEventListener('keydown', onWindowKeyDown);
-      if (this.scale.width !== 360 || this.scale.height !== 270) {
+      mobileInput.gameSceneActive = false;
+      mobileInput.gameplayActive = false;
+      if (!isKaiOsBuild() && (this.scale.width !== 360 || this.scale.height !== 270)) {
         this.scale.setGameSize(360, 270);
       }
       this.nyarGfx = undefined;
@@ -2053,16 +2072,19 @@ export class GameScene extends Phaser.Scene {
       }
     } else if (wTiles > 11 || hTiles > 11) {
       const cam = this.cameras.main;
+      // KaiOS shows the room in a fixed window, so scrolling rooms zoom out a little to keep more of them visible.
+      if (isKaiOsBuild()) cam.setZoom(getKaiOsRoomView().zoom * 0.8);
       const viewW = cam.width / cam.zoom;
       const viewH = cam.height / cam.zoom;
-      const hudPadX = 64;
+      const hudPadX = isKaiOsBuild() ? 0 : 64;
       const bx = this.roomWidthPx < viewW ? -(viewW - this.roomWidthPx) / 2 : -hudPadX;
-      const by = this.roomHeightPx < viewH ? -(viewH - this.roomHeightPx) / 2 : -18;
+      const by = this.roomHeightPx < viewH ? -(viewH - this.roomHeightPx) / 2 : isKaiOsBuild() ? 0 : -18;
       const bw = Math.max(this.roomWidthPx + hudPadX * 2, viewW);
-      const bh = Math.max(this.roomHeightPx + 36, viewH);
+      const bh = Math.max(this.roomHeightPx + (isKaiOsBuild() ? 0 : 36), viewH);
       cam.setBounds(bx, by, bw, bh);
       cam.startFollow(this.playerSprite, true, 0.16, 0.16);
     } else {
+      if (isKaiOsBuild()) this.cameras.main.setZoom(getKaiOsRoomView().zoom);
       this.cameras.main.stopFollow();
       this.cameras.main.removeBounds();
       this.cameras.main.centerOn(88, 88);
@@ -3028,8 +3050,9 @@ export class GameScene extends Phaser.Scene {
     const dropKey = getControlActionText('drop');
     const mapKey = getControlActionText('map');
     const pauseKey = getControlActionText('pause');
-    const moveText =
-      inputSystem.controlType === 'gamepad'
+    const moveText = isKaiOsBuild()
+      ? 'MOVE: D-PAD'
+      : inputSystem.controlType === 'gamepad'
         ? 'MOVE: L-STICK'
         : inputSystem.controlType === 'touch'
           ? 'MOVE: JOYSTICK'
@@ -6954,6 +6977,8 @@ export class GameScene extends Phaser.Scene {
   update(time: number, delta: number): void {
     phoneControllerHost.uiForwarding = this.paused || this.ui.isOverlayOpen();
     phoneControllerHost.uiForwardPause = false;
+    mobileInput.gameplayActive =
+      !this.paused && !this.transitioningLevel && !this.ui.isOverlayOpen() && !this.ui.isChatOpen();
 
     if (localCoopSession.active && this.localPlayers.length > 0) {
       this.reassignDisconnectedGamepads();

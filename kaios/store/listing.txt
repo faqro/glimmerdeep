@@ -1,0 +1,20 @@
+KaiStore listing (manual submission at https://developer.kaiostech.com/devlogin/)
+
+App name:        Glimmerdeep
+Subtitle (<=40): Cozy 16-bit dungeon roguelike
+Description (<=220):
+A cozy 16-bit dungeon roguelike. Battle through the glimmering depths solo or online with friends, and unlock skins and pets in weekly lootboxes.
+
+Category:        Games
+OS series:       3.0.x
+Orientation:     Portrait
+Developer URL:   https://orion-studio-ca.github.io
+
+Upload:
+  - Package:          glimmerdeep-<tag>-kaios.zip (manifest.webmanifest and index.html at the ZIP root)
+  - Icons:            ../icons/glimmerdeep_56.png, ../icons/glimmerdeep_112.png
+  - Marketing banner: img_glimmerdeep.jpg (240x130 JPG, under 100 KB)
+  - Screenshots:      screenshots/*.png (240x320)
+
+Reminder: KaiAds requires an app-ads.txt file (from https://adstxt.kaiads.com/) at the root of the
+publisher domain, and the build must be made with KaiAds test mode OFF before submitting.

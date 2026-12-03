@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { isMobileMode, mobileInput, NavDir, VirtualButton } from './MobileInput';
 
 export interface VirtualKeyboardOptions {
@@ -122,11 +123,19 @@ export class VirtualKeyboard {
   }
 
   private build(): void {
-    const dim = this.scene.add.rectangle(180, 135, this.scene.scale.width, 270, 0x0b0917, 0.85).setInteractive();
-    const panel = this.scene.add.image(180, 142, 'ui_panel').setDisplaySize(336, 212);
+    // On KaiOS the 360x270 keyboard design is centered on the portrait screen and its keys are narrowed to fit 240px.
+    const kos = isKaiOsBuild();
+    const keyW = (w: number) => (kos ? Math.round(w * 0.72) : w);
+    if (kos) {
+      this.container.setPosition((this.scene.scale.width - 360) / 2, (this.scene.scale.height - 270) / 2);
+    }
+    const dim = this.scene.add
+      .rectangle(180, 135, kos ? 720 : this.scene.scale.width, kos ? 720 : 270, 0x0b0917, 0.85)
+      .setInteractive();
+    const panel = this.scene.add.image(180, 142, 'ui_panel').setDisplaySize(kos ? 232 : 336, 212);
 
     this.titleTxt = addPixelText(this.scene, 180, 48, 'ENTER TEXT', 8, 0xf49ac1, 0.5, 0.5);
-    const inputBg = this.scene.add.rectangle(180, 68, 220, 20, 0x100d24).setStrokeStyle(1, 0xffe066);
+    const inputBg = this.scene.add.rectangle(180, 68, kos ? 212 : 220, 20, 0x100d24).setStrokeStyle(1, 0xffe066);
     this.valueTxt = addPixelText(this.scene, 180, 68, '_', 8, 0xffffff, 0.5, 0.5);
 
     this.container.add([dim, panel, this.titleTxt, inputBg, this.valueTxt]);
@@ -136,14 +145,15 @@ export class VirtualKeyboard {
     const rowStep = 26;
 
     KEY_ROWS.forEach((rowDefs, rIdx) => {
-      const totalWidth = rowDefs.reduce((acc, k) => acc + k.w, 0) + (rowDefs.length - 1) * 3;
+      const totalWidth = rowDefs.reduce((acc, k) => acc + keyW(k.w), 0) + (rowDefs.length - 1) * 3;
       let cx = 180 - totalWidth / 2;
       const cy = startY + rIdx * rowStep;
       const rowArr: typeof this.keyButtons[number] = [];
 
       rowDefs.forEach((def, cIdx) => {
-        const kx = Math.round(cx + def.w / 2);
-        const bg = this.scene.add.image(kx, cy, 'ui_btn').setDisplaySize(def.w, 20);
+        const kw = keyW(def.w);
+        const kx = Math.round(cx + kw / 2);
+        const bg = this.scene.add.image(kx, cy, 'ui_btn').setDisplaySize(kw, 20);
         const color = def.value === 'ENTER' ? 0x66ffd9 : def.value === 'BACK' || def.value === 'DEL' ? 0xf49ac1 : 0xffffff;
         const txt = addPixelText(this.scene, kx, cy, def.label, 8, color, 0.5, 0.5);
         bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
@@ -153,8 +163,8 @@ export class VirtualKeyboard {
           this.activateKey(def);
         });
         this.container.add([bg, txt]);
-        rowArr.push({ bg, txt, x: kx, y: cy, w: def.w, def });
-        cx += def.w + 3;
+        rowArr.push({ bg, txt, x: kx, y: cy, w: kw, def });
+        cx += kw + 3;
       });
 
       this.keyButtons.push(rowArr);

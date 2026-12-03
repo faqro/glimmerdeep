@@ -14,6 +14,7 @@ Coming soon:
 - [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
 - [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [Fire OS (Mobile/Fire TV)]() (Solo/Online, Local for Fire TV)
+- KaiOS 3.0 (KaiStore, packaged app built by `kaios-release.yml`) (Solo/Online)
 - PS Vita (Solo/Online)
 
 ## Local Development
@@ -22,10 +23,12 @@ Coming soon:
 npm install
 npm run dev          # Web / PWA dev server
 npm run dev:mobile   # Mobile layout dev server
+npm run dev:kaios    # KaiOS dev server (open /kaios.html)
 npm run build        # Typecheck + production web build
 npm run build:mobile # Typecheck + Capacitor mobile build
 npm run build:tv     # Typecheck + Capacitor TV (16:9) build
 npm run build:vega   # Typecheck + Vega OS build
+npm run build:kaios  # Typecheck + KaiOS 3.0 packaged app build (dist-kaios/)
 npm run electron:dev # Run Electron desktop build locally
 ```
 
@@ -33,7 +36,7 @@ npm run electron:dev # Run Electron desktop build locally
 
 ## CI/CD Workflows & Required Configuration
 
-The repository includes four GitHub Actions workflows:
+The repository includes five GitHub Actions workflows:
 
 1. **`.github/workflows/deploy.yml`** — Builds and deploys the Web / PWA version to GitHub Pages on pushes to `main`/`master`.
 2. **`.github/workflows/deploy-worker.yml`** — Deploys the Cloudflare TURN credentials worker (`workers/turn-credentials/`).
@@ -44,6 +47,7 @@ The repository includes four GitHub Actions workflows:
    - **Android TV Google Play AAB** → published to Google Play Console via `fastlane supply`
    - **Amazon Fire APK** & **Amazon Fire TV APK** → published to a single Amazon Appstore listing via the App Submission API
    - **Vega OS (`.vpkg`)** → attached to GitHub Release
+5. **`.github/workflows/kaios-release.yml`** — Builds the KaiOS 3.0 packaged app on published GitHub Releases (or manually via *Run workflow*). The app ZIP and a KaiStore assets ZIP (banner, screenshots, icons, listing text) are attached to the GitHub Release for manual upload to the KaiOS developer portal.
 
 ---
 
@@ -94,6 +98,11 @@ Configure these under **Settings → Secrets and variables → Actions → Secre
 | `AMAZON_CLIENT_SECRET` | Login with Amazon (LWA) Client Secret. |
 | `AMAZON_APP_ID` | Amazon Appstore Application ID (`amzn1.devportal.mobileapp....`) shared by Fire and Fire TV APKs. |
 
+### KaiOS / KaiAds (`kaios-release.yml`)
+| Secret | Description |
+| --- | --- |
+| `KAIADS_PUBLISHER_ID` | KaiAds Publisher ID from [publishers.kaiads.com](https://publishers.kaiads.com/). The workflow fails without it, because the KaiStore only accepts KaiAds-monetized apps. |
+
 ---
 
 ## GitHub Repository Variables
@@ -102,7 +111,7 @@ Configure these under **Settings → Secrets and variables → Actions → Varia
 
 | Variable | Workflow | Default | Description |
 | --- | --- | --- | --- |
-| `VITE_TURN_CREDENTIALS_URL` | `deploy.yml` | *(none)* | HTTPS URL of your deployed `glimmerdeep-turn` Cloudflare Worker for WebRTC TURN credentials. |
+| `VITE_TURN_CREDENTIALS_URL` | `deploy.yml`, `kaios-release.yml` | *(none)* | HTTPS URL of your deployed `glimmerdeep-turn` Cloudflare Worker for WebRTC TURN credentials. |
 | `PLAY_IAP_SKU` | `android-release.yml` | `glimmerdeep_expansion` | In-app product ID for the Expansion Pack on Google Play. |
 | `PLAY_MOBILE_TRACK` | `android-release.yml` | `internal` | Google Play release track for Mobile (`internal`, `alpha`, `beta`, `production`). |
 | `PLAY_TV_TRACK` | `android-release.yml` | `internal` | Google Play release track for Android TV (e.g. `internal` or your TV form-factor track). |
@@ -147,3 +156,14 @@ Set these via `wrangler secret put` or in the **Cloudflare Dashboard → Workers
 - **Initial Manual Upload**: Set `DISABLE_AMAZON_UPLOAD` to `true`, run a release to generate the `glimmerdeep-amazon-fire-apk` and `glimmerdeep-amazon-fire-tv-apk` artifacts, and upload them manually once in the Amazon Developer Console. Afterward, remove `DISABLE_AMAZON_UPLOAD` (or set to `false`) to enable automated `replaceApk` updates.
 - **In-App Purchasing**: Create a **Non-Consumable (Entitlement)** item with SKU **`glimmerdeep_expansion`** (or match `AMAZON_IAP_SKU`), and upload the 64×64 icon at `steam-assets/amazon/expansion-icon-64x64.png`.
 - **API Access**: Under **Settings → API Access**, link a Login with Amazon Security Profile and copy its Client ID and Client Secret into `AMAZON_CLIENT_ID` and `AMAZON_CLIENT_SECRET`.
+
+### 5. KaiOS 3.0 (KaiStore + KaiAds)
+The KaiOS target is a **packaged app** (not hosted) for 240×320 keypad phones. It is built only by `kaios-release.yml` / `npm run build:kaios` (`vite.kaios.config.ts`, `kaios.html`, `src/kaios/`); every KaiOS-specific behavior is gated behind `isKaiOsBuild()`, so the web/PWA and other builds are unchanged.
+
+- **KaiAds**: Create a publisher account at [publishers.kaiads.com](https://publishers.kaiads.com/), store the Publisher ID in the `KAIADS_PUBLISHER_ID` secret, and host KaiAds' `app-ads.txt` (from [adstxt.kaiads.com](https://adstxt.kaiads.com/)) at the root of your publisher domain. The workflow downloads the KaiAds SDK v5 loader at build time and the manifest declares the required `ads-sdk` dependency. *Run workflow → test_ads* builds with KaiAds test mode (never submit such a build).
+- **Release & submission**: Publish a GitHub Release (or run the workflow manually). Download `glimmerdeep-<tag>-kaios.zip` (the app; `manifest.webmanifest` and `index.html` are at the ZIP root) and `glimmerdeep-<tag>-kaios-store-assets.zip` (240×130 marketing banner, 240×320 screenshots, 56/112 icons, `listing.txt`), then upload them manually at [developer.kaiostech.com](https://developer.kaiostech.com/devlogin/) (OS series 3.0.x, portrait). The manifest version is derived from `package.json` as `3.<major*100+minor>.<patch>` (e.g. `1.8.8` → `3.108.8`) so it never collides with a 2.5 build.
+- **Manifest permissions**: only `audio-channel-content` (music/SFX) is requested. `tcp-socket` is **not** needed — it only covers the raw `mozTCPSocket` API; WebSocket (MQTT/Nostr signaling), WebRTC and `fetch` use KaiOS's implicit network access. `systemXHR` is not needed either (the TURN worker allows CORS). The emulated cursor is disabled (`"cursor": false`), and the developer site (`https://orion-studio-ca.github.io`) is listed under `b2g_features.developer`.
+- **Controls** (keypad only; keyboard, gamepad, touch and the cursor are ignored): D-pad moves and aims automatically along the last direction pressed; **OK / 5** attacks; **left softkey** interacts; **right softkey** pauses (back in menus); **1 / 3** cycle inventory slots; **0** drops the active item; **#** dashes and **\*** opens the map. **Backspace** is intercepted so it can never close the app (it only acts as *back* in menus).
+- **Progression**: players start with only the Lavender skin; every other skin and pet (except *None*) shows a lock icon. Once per week, after at least 5 finished games (solo or online) since the previous lootbox, the main menu's **LOOTBOX** button opens a box that unlocks a random skin or pet that is still locked. It is unavailable once everything is unlocked.
+- **Ads**: a fullscreen KaiAds interstitial shows at launch and again after every 5th finished game (death or victory, solo or online). The next ad is preloaded when the 5th game starts, the game and music are paused while it is shown, and a failed or missing ad never blocks the game.
+- **Device notes**: the game uses a portrait canvas 240 logical px wide whose height follows the real window shape (264–330 px), so it fills any 240×320-ish screen above a softkey label bar. In a run the HUD is a top bar (hearts, stamina, shards, minimap) and a bottom bar (inventory and key hints) around a full-width room view; the shop becomes a vertical list, the skin/pet browsers use 3 columns, and the menu art is cropped to the screen ratio. KaiOS 3.0 runs Gecko 84, so the bundle is built as a classic script for `firefox84` with small polyfills (`src/kaios/polyfills.ts`) for APIs used by the multiplayer stack. Test on a real 256 MB device: the audio assets (~19 MB) and Phaser's renderer are the main memory/size risks.

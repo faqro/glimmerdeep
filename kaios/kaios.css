@@ -1,0 +1,63 @@
+:root {
+  color-scheme: dark;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background-color: #0b0a18;
+  overflow: hidden;
+  font-family: monospace;
+}
+
+/* The canvas fits inside this box, leaving the bottom strip for the softkey labels. The screen
+   ratio varies slightly between 240x320 devices, so everything is sized from the viewport. */
+#game-container {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: calc(100% - 26px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+  /* The 360x270 canvas is shown at ~2/3 size, where smoothing keeps the small pixel font readable
+     (nearest-neighbor drops pixel rows at non-integer scales). Overrides the inline style Phaser sets. */
+  image-rendering: auto !important;
+}
+
+#kaios-softkeys {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 26px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #181430;
+  border-top: 2px solid #5d4e9e;
+  color: #b8a1ff;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+#kaios-softkeys .sk-center {
+  color: #ffe066;
+}

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <meta name="theme-color" content="#0e0c21" />
+    <title>Glimmerdeep</title>
+    <!-- kaios.css is added by vite.kaios.config.ts as a separate file (packaged apps may not allow injected styles). -->
+  </head>
+  <body>
+    <div id="game-container"></div>
+    <div id="kaios-softkeys">
+      <span class="sk-left">OK</span>
+      <span class="sk-center">SELECT</span>
+      <span class="sk-right">BACK</span>
+    </div>
+    <!-- Packaged KaiOS apps cannot run inline scripts: everything is loaded from external files. -->
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

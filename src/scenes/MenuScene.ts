@@ -4,6 +4,9 @@ import { addOutlinedPixelText, addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { ALL_SELECTABLE_AVATARS, pickRandomPaletteId } from '../data/palettes';
 import { getPetById, getSavedPetId } from '../data/pets';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { getLootboxStatus } from '../kaios/KaiOsLootbox';
+import { isSkinUnlocked } from '../kaios/KaiOsProgress';
 import { isMobileBuild, isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { VirtualKeyboard } from '../mobile/VirtualKeyboard';
 import { inputSystem, localCoopSession } from '../systems/InputSystem';
@@ -19,7 +22,7 @@ import {
   isSteamworksBuild,
   steamSystem,
 } from '../systems/SteamSystem';
-import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { getMenuViewportWidth, isAndroidTvBuild, isWideTvLayout, setupMenuViewport, addScreenBackdrop } from '../utils/TvLayout';
 import { getDailySeed } from '../utils/SeededGenerator';
 
 const USERNAME_STORAGE_KEY = 'glimmerdeep_username';
@@ -52,7 +55,12 @@ export class MenuScene extends Phaser.Scene {
   private cancelBtnBg!: Phaser.GameObjects.Image;
   private cancelBtnTxt!: Phaser.GameObjects.BitmapText;
 
-  private menuButtons: Array<{ bg: Phaser.GameObjects.Image; txt: Phaser.GameObjects.BitmapText; onClick: () => void }> = [];
+  private menuButtons: Array<{
+    bg: Phaser.GameObjects.Image;
+    txt: Phaser.GameObjects.BitmapText;
+    onClick: () => void;
+    idleTint: number;
+  }> = [];
   private bottomHintTxt!: Phaser.GameObjects.BitmapText;
   private mobileFocusIndex = 0; // 0..N-1: menu buttons, N: NAME BOX
   private modalFocusIndex = 0; // 0: CODE BOX, 1: JOIN, 2: CANCEL
@@ -71,7 +79,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create(): void {
-    setupMenuViewport(this);
+    setupMenuViewport(this, true);
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('menu');
     net.disconnect();
@@ -111,13 +119,18 @@ export class MenuScene extends Phaser.Scene {
       }
     }
 
+    const kos = isKaiOsBuild();
+    const sw = this.scale.width;
+    const sh = this.scale.height;
     const menuW = getMenuViewportWidth();
-    this.add.image(180, 135, 'menu_splash');
-    this.add.rectangle(180, 135, menuW, 270, 0x000000, 0.65);
+    const splash = this.add.image(kos ? sw / 2 : 180, kos ? sh / 2 : 135, 'menu_splash');
+    // On the tall KaiOS screen the art is cropped to the screen ratio instead of sitting letterboxed.
+    if (kos) splash.setScale(Math.max(sw / splash.width, sh / splash.height));
+    addScreenBackdrop(this, 0x000000, 0.65);
 
     for (let i = 0; i < 20; i++) {
-      const fx = Phaser.Math.Between(16, 344);
-      const fy = Phaser.Math.Between(16, 232);
+      const fx = kos ? Phaser.Math.Between(8, sw - 8) : Phaser.Math.Between(16, 344);
+      const fy = kos ? Phaser.Math.Between(8, sh - 40) : Phaser.Math.Between(16, 232);
       const sp = this.add
         .image(fx, fy, 'particle_spark')
         .setTint(i % 2 === 0 ? 0xf49ac1 : 0x66ffd9)
@@ -131,13 +144,23 @@ export class MenuScene extends Phaser.Scene {
     }
 
     // Title with crisp pixel border
-    addOutlinedPixelText(this, 180, 18, 'GLIMMERDEEP', 24, 0xffffff, 0x000000, 0.5, 0);
+    addOutlinedPixelText(this, kos ? sw / 2 : 180, kos ? 12 : 18, 'GLIMMERDEEP', kos ? 16 : 24, 0xffffff, 0x000000, 0.5, 0);
 
-    // Polished Left Character Card
-    this.add.rectangle(96, 146, 128, 138, 0x181430, 0.94).setStrokeStyle(2, 0x5d4e9e);
-    this.add.ellipse(96, 132, 46, 14, 0x261f47, 1).setStrokeStyle(1, 0x6c5bb3);
+    // Character card: a left column on wide screens, a top strip on the portrait KaiOS screen
+    const cardX = kos ? 120 : 96;
+    const cardY = kos ? 82 : 146;
+    const prevX = kos ? 46 : 96;
+    const prevY = kos ? 80 : 114;
+    const panelX = kos ? 162 : 96; // centre of the NAME box / SKINS+PETS buttons
+    const skinsX = kos ? 132 : 66;
+    const petsX = kos ? 192 : 126;
+    const skinsY = kos ? 100 : 152;
+    const nameLabelY = kos ? 52 : 171;
+    const nameBoxY = kos ? 72 : 191;
+    this.add.rectangle(cardX, cardY, kos ? 228 : 128, kos ? 76 : 138, 0x181430, 0.94).setStrokeStyle(2, 0x5d4e9e);
+    this.add.ellipse(prevX, prevY + 18, 46, 14, 0x261f47, 1).setStrokeStyle(1, 0x6c5bb3);
     const charGlow = this.add
-      .image(96, 114, 'glow_soft')
+      .image(prevX, prevY, 'glow_soft')
       .setScale(1.8)
       .setTint(0x66ffd9)
       .setAlpha(0.18)
@@ -145,8 +168,8 @@ export class MenuScene extends Phaser.Scene {
     this.tweens.add({ targets: charGlow, alpha: 0.32, duration: 1800, yoyo: true, repeat: -1 });
 
     const previewPalId = pickRandomPaletteId();
-    this.previewSprite = this.add.sprite(96, 114, `player_${previewPalId}`, 0).setScale(2);
-    this.previewPetSprite = this.add.sprite(116, 122, 'pet_tabby_cat', 0).setScale(1.15).setVisible(false);
+    this.previewSprite = this.add.sprite(prevX, prevY, `player_${previewPalId}`, 0).setScale(2);
+    this.previewPetSprite = this.add.sprite(prevX + 20, prevY + 8, 'pet_tabby_cat', 0).setScale(1.15).setVisible(false);
     this.time.addEvent({
       delay: 350,
       loop: true,
@@ -163,10 +186,11 @@ export class MenuScene extends Phaser.Scene {
 
     this.dlcUnlocked = steamSystem.isAvatarDlcUnlocked();
     const showSkinsPets = this.dlcUnlocked || hasIap;
-    this.skinsBtnBg = this.add.image(66, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(showSkinsPets);
-    this.skinsBtnTxt = addPixelText(this, 66, 152, 'SKINS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
-    this.petsBtnBg = this.add.image(126, 152, 'ui_btn').setDisplaySize(54, 16).setVisible(showSkinsPets);
-    this.petsBtnTxt = addPixelText(this, 126, 152, 'PETS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
+    const smallBtnW = kos ? 58 : 54;
+    this.skinsBtnBg = this.add.image(skinsX, skinsY, 'ui_btn').setDisplaySize(smallBtnW, 16).setVisible(showSkinsPets);
+    this.skinsBtnTxt = addPixelText(this, skinsX, skinsY, 'SKINS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
+    this.petsBtnBg = this.add.image(petsX, skinsY, 'ui_btn').setDisplaySize(smallBtnW, 16).setVisible(showSkinsPets);
+    this.petsBtnTxt = addPixelText(this, petsX, skinsY, 'PETS', 8, 0x66ffd9, 0.5, 0.5).setVisible(showSkinsPets);
     this.iapStatusTxt = addPixelText(this, 96, 224, '', 8, 0xf49ac1, 0.5, 0.5, 132).setVisible(false);
 
     const openSkinBrowser = () => {
@@ -216,7 +240,7 @@ export class MenuScene extends Phaser.Scene {
       const savedAvatar = localStorage.getItem(AVATAR_STORAGE_KEY);
       if (savedAvatar) {
         const idx = ALL_SELECTABLE_AVATARS.findIndex((a) => a.id === savedAvatar);
-        if (idx >= 0) this.selectedAvatarIndex = idx;
+        if (idx >= 0 && (!isKaiOsBuild() || isSkinUnlocked(savedAvatar))) this.selectedAvatarIndex = idx;
       }
     } catch {
       // ignore storage errors
@@ -233,12 +257,12 @@ export class MenuScene extends Phaser.Scene {
       });
     }
 
-    addPixelText(this, 96, 171, 'NAME:', 8, 0x9d8ce0, 0.5, 0);
+    addPixelText(this, panelX, nameLabelY, 'NAME:', 8, 0x9d8ce0, 0.5, 0);
     this.nameBoxBg = this.add
-      .rectangle(96, 191, 108, 18, 0x100d24)
+      .rectangle(panelX, nameBoxY, kos ? 124 : 108, 18, 0x100d24)
       .setStrokeStyle(1, 0x6c5bb3)
       .setVisible(!isSteam);
-    this.nameText = addPixelText(this, 96, 191, this.playerName, 8, isSteam ? 0x66ffd9 : 0xffffff, 0.5, 0.5);
+    this.nameText = addPixelText(this, panelX, nameBoxY, this.playerName, 8, isSteam ? 0x66ffd9 : 0xffffff, 0.5, 0.5);
 
     if (!isSteam) {
       this.nameBoxBg.setInteractive({ useHandCursor: true });
@@ -276,10 +300,18 @@ export class MenuScene extends Phaser.Scene {
       });
     }
 
-    const showLocalCoop = isDesktopBuild() || isAndroidTvBuild();
+    const isKaiOs = isKaiOsBuild();
+    const showLocalCoop = !isKaiOs && (isDesktopBuild() || isAndroidTvBuild());
     const showLeaderboard = isSteamworksBuild() || isGooglePlayBuild();
-    const btnStep = showLeaderboard ? 21 : showLocalCoop ? 22 : 26;
-    let btnY = showLeaderboard ? 80 : showLocalCoop ? 84 : 92;
+    // KaiOS stacks the six buttons under the character strip and spreads them over the rest of the tall screen.
+    const btnStep = isKaiOs
+      ? Math.max(22, Math.min(28, Math.floor((sh - 166) / 5)))
+      : showLeaderboard
+        ? 21
+        : showLocalCoop
+          ? 22
+          : 26;
+    let btnY = isKaiOs ? 136 : showLeaderboard ? 80 : showLocalCoop ? 84 : 92;
 
     this.createPixelButton(256, btnY, 'PLAY SOLO', () => {
       if (this.joinModal.visible) return;
@@ -333,6 +365,22 @@ export class MenuScene extends Phaser.Scene {
     });
     btnY += btnStep;
 
+    if (isKaiOs) {
+      const lootboxReady = getLootboxStatus().state === 'ready';
+      this.createPixelButton(
+        256,
+        btnY,
+        lootboxReady ? 'LOOTBOX READY!' : 'LOOTBOX',
+        () => {
+          if (this.joinModal.visible) return;
+          SoundSystem.playPickup();
+          this.scene.start('LootboxScene');
+        },
+        lootboxReady ? 0x6dff7a : 0xffffff
+      );
+      btnY += btnStep;
+    }
+
     if (showLeaderboard) {
       this.createPixelButton(256, btnY, 'LEADERBOARD', () => {
         if (this.joinModal.visible) return;
@@ -348,7 +396,7 @@ export class MenuScene extends Phaser.Scene {
       this.scene.start('SettingsScene');
     });
 
-    const showHints = settingsSystem.current.showControlHints;
+    const showHints = settingsSystem.current.showControlHints && !isKaiOs;
     this.add.rectangle(180, 248, menuW, 28, 0x0b0917, 0.72).setVisible(showHints);
     this.bottomHintTxt = addPixelText(
       this,
@@ -362,7 +410,11 @@ export class MenuScene extends Phaser.Scene {
       336
     ).setVisible(showHints);
 
-    addPixelText(this, isAndroidTvBuild() ? 414 : 354, 265, `v${version}`, 8, 0x6c5bb3, 1, 1);
+    if (isKaiOs) {
+      addPixelText(this, sw - 4, sh - 2, `v${version}`, 8, 0x6c5bb3, 1, 1);
+    } else {
+      addPixelText(this, isWideTvLayout() ? 414 : 354, 265, `v${version}`, 8, 0x6c5bb3, 1, 1);
+    }
 
     this.buildJoinModal();
 
@@ -495,7 +547,12 @@ export class MenuScene extends Phaser.Scene {
 
   private buildJoinModal(): void {
     this.joinModal = this.add.container(0, 0).setVisible(false).setDepth(30);
-    const dim = this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917, 0.78).setInteractive();
+    // The modal keeps its 360x270 design; on KaiOS it is shifted to the middle of the portrait canvas.
+    const kos = isKaiOsBuild();
+    if (kos) this.joinModal.setPosition((this.scale.width - 360) / 2, (this.scale.height - 270) / 2);
+    const dim = this.add
+      .rectangle(180, 135, kos ? 720 : getMenuViewportWidth(), kos ? 720 : 270, 0x0b0917, 0.78)
+      .setInteractive();
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(210, 114);
     const title = addPixelText(this, 180, 96, 'ENTER INVITE CODE', 8, 0xf49ac1, 0.5, 0.5);
 
@@ -641,10 +698,16 @@ export class MenuScene extends Phaser.Scene {
     }
   }
 
-  private createPixelButton(x: number, y: number, label: string, onClick: () => void): void {
-    const bg = this.add.image(x, y, 'ui_btn').setDisplaySize(142, 19);
-    const txt = addPixelText(this, x, y, label, 8, 0xffffff, 0.5, 0.5);
-    this.menuButtons.push({ bg, txt, onClick });
+  private createPixelButton(x: number, y: number, label: string, onClick: () => void, idleTint = 0xffffff): void {
+    const kos = isKaiOsBuild();
+    const bx = kos ? this.scale.width / 2 : x;
+    const bg = this.add.image(bx, y, 'ui_btn').setDisplaySize(kos ? 196 : 142, kos ? 21 : 19);
+    const txt = addPixelText(this, bx, y, label, 8, 0xffffff, 0.5, 0.5);
+    this.menuButtons.push({ bg, txt, onClick, idleTint });
+    if (idleTint !== 0xffffff) {
+      bg.setTint(idleTint);
+      txt.setTint(idleTint);
+    }
 
     bg.setInteractive({ useHandCursor: true });
     bg.on('pointerover', () => {
@@ -655,12 +718,15 @@ export class MenuScene extends Phaser.Scene {
     bg.on('pointerout', () => {
       if (this.hoveredBg === bg) this.hoveredBg = null;
       bg.setTexture('ui_btn');
-      txt.setTint(0xffffff);
+      txt.setTint(idleTint);
     });
     bg.on('pointerdown', onClick);
   }
 
   private getBottomHintText(): string {
+    if (isKaiOsBuild()) {
+      return 'D-Pad Move | OK Select | R-Soft Back';
+    }
     if (inputSystem.controlType === 'gamepad') {
       if (inputSystem.gamepadBrand === 'playstation') {
         return 'Stick/D-Pad: Navigate | Cross: Select | Circle: Back';
@@ -705,6 +771,28 @@ export class MenuScene extends Phaser.Scene {
     const petsIdx = this.menuButtons.length + 2;
     const isSteam = isSteamworksBuild();
     const hasLeftAction = this.dlcUnlocked || isIapBuild();
+
+    if (isKaiOsBuild()) {
+      // Portrait order, top to bottom: NAME, SKINS/PETS, then the button list (wrapping back to NAME).
+      const f = this.mobileFocusIndex;
+      if (dir === 'up') {
+        if (f === nameIdx) this.mobileFocusIndex = lastBtnIdx;
+        else if (f === skinsIdx || f === petsIdx) this.mobileFocusIndex = nameIdx;
+        else if (f === 0) this.mobileFocusIndex = skinsIdx;
+        else this.mobileFocusIndex = f - 1;
+      } else if (dir === 'down') {
+        if (f === nameIdx) this.mobileFocusIndex = skinsIdx;
+        else if (f === skinsIdx || f === petsIdx) this.mobileFocusIndex = 0;
+        else if (f === lastBtnIdx) this.mobileFocusIndex = nameIdx;
+        else this.mobileFocusIndex = f + 1;
+      } else if (dir === 'left' && f === petsIdx) {
+        this.mobileFocusIndex = skinsIdx;
+      } else if (dir === 'right' && f === skinsIdx) {
+        this.mobileFocusIndex = petsIdx;
+      }
+      this.refreshMobileFocus();
+      return;
+    }
 
     if (dir === 'up') {
       if (this.mobileFocusIndex === nameIdx) {
@@ -869,7 +957,7 @@ export class MenuScene extends Phaser.Scene {
         (showFocus && !this.joinModal.visible && this.mobileFocusIndex === idx) ||
         (!showFocus && !this.joinModal.visible && this.hoveredBg === b.bg);
       b.bg.setTexture(focused ? 'ui_btn_hover' : 'ui_btn');
-      b.txt.setTint(focused ? 0xffe066 : 0xffffff);
+      b.txt.setTint(focused ? 0xffe066 : b.idleTint);
     });
 
     if (this.dlcUnlocked || isIapBuild()) {
@@ -991,15 +1079,17 @@ export class MenuScene extends Phaser.Scene {
 
   update(_time: number, delta: number): void {
     const dt = delta / 1000;
+    const maxX = isKaiOsBuild() ? this.scale.width - 8 : 352;
+    const maxY = isKaiOsBuild() ? this.scale.height - 8 : 262;
     for (const f of this.fireflies) {
       f.phase += dt * 3;
       f.sprite.x += f.vx * dt;
       f.sprite.y += f.vy * dt;
       f.sprite.setAlpha(0.35 + 0.45 * Math.abs(Math.sin(f.phase)));
-      if (f.sprite.x < 8) f.sprite.x = 352;
-      if (f.sprite.x > 352) f.sprite.x = 8;
-      if (f.sprite.y < 8) f.sprite.y = 262;
-      if (f.sprite.y > 262) f.sprite.y = 8;
+      if (f.sprite.x < 8) f.sprite.x = maxX;
+      if (f.sprite.x > maxX) f.sprite.x = 8;
+      if (f.sprite.y < 8) f.sprite.y = maxY;
+      if (f.sprite.y > maxY) f.sprite.y = 8;
     }
   }
 }

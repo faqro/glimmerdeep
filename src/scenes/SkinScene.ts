@@ -2,10 +2,12 @@ import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { ALL_SELECTABLE_AVATARS } from '../data/palettes';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { isSkinUnlocked } from '../kaios/KaiOsProgress';
 import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { steamSystem } from '../systems/SteamSystem';
-import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport, addScreenBackdrop } from '../utils/TvLayout';
 
 export const AVATAR_STORAGE_KEY = 'glimmerdeep_selected_avatar';
 
@@ -13,6 +15,9 @@ const SKINS_PER_PAGE = 12; // 4 cols x 3 rows
 
 export class SkinScene extends Phaser.Scene {
   private page = 0;
+  private cols = 4;
+  private gridTop = 0;
+  private rowStep = 59;
   private selectedId = ALL_SELECTABLE_AVATARS[0].id;
   private focusArea: 'grid' | 'nav' = 'grid';
   private gridFocusIdx = 0;
@@ -21,12 +26,14 @@ export class SkinScene extends Phaser.Scene {
   private gridContainer!: Phaser.GameObjects.Container;
   private cards: Array<{
     id: string;
+    locked: boolean;
     bg: Phaser.GameObjects.Rectangle;
     sprite: Phaser.GameObjects.Sprite;
     label: Phaser.GameObjects.BitmapText;
   }> = [];
 
   private currentTxt!: Phaser.GameObjects.BitmapText;
+  private lockedTxt?: Phaser.GameObjects.BitmapText;
   private pageTxt!: Phaser.GameObjects.BitmapText;
   private prevBtn!: Phaser.GameObjects.Image;
   private prevTxt!: Phaser.GameObjects.BitmapText;
@@ -43,7 +50,7 @@ export class SkinScene extends Phaser.Scene {
   }
 
   create(): void {
-    setupMenuViewport(this);
+    setupMenuViewport(this, true);
     this.page = 0;
     this.focusArea = 'grid';
     this.gridFocusIdx = 0;
@@ -51,7 +58,7 @@ export class SkinScene extends Phaser.Scene {
 
     try {
       const saved = localStorage.getItem(AVATAR_STORAGE_KEY);
-      if (saved && ALL_SELECTABLE_AVATARS.some((a) => a.id === saved)) {
+      if (saved && ALL_SELECTABLE_AVATARS.some((a) => a.id === saved) && (!isKaiOsBuild() || isSkinUnlocked(saved))) {
         this.selectedId = saved;
         const idx = ALL_SELECTABLE_AVATARS.findIndex((a) => a.id === saved);
         if (idx >= 0) {
@@ -63,21 +70,38 @@ export class SkinScene extends Phaser.Scene {
       // ignore storage errors
     }
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
+    addScreenBackdrop(this, 0x0e0c21);
 
-    addPixelText(this, 16, 16, 'SKIN BROWSER', 16, 0xf49ac1, 0, 0.5);
-    this.currentTxt = addPixelText(this, 344, 16, '', 8, 0x66ffd9, 1, 0.5);
+    // KaiOS is portrait: 3 columns x 4 rows on a 240-wide screen, with the nav row pinned to the bottom.
+    const kos = isKaiOsBuild();
+    const h = this.scale.height;
+    this.cols = kos ? 3 : 4;
+    this.gridTop = 38;
+    this.rowStep = kos ? Math.floor((h - 18 - 12 - this.gridTop) / 4) : 59;
+    const navY = kos ? h - 18 : 246;
 
-    this.add.rectangle(180, 128, 336, 184, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    addPixelText(this, kos ? 8 : 16, kos ? 14 : 16, kos ? 'SKINS' : 'SKIN BROWSER', 16, 0xf49ac1, 0, 0.5);
+    this.currentTxt = addPixelText(this, kos ? 232 : 344, kos ? 14 : 16, '', 8, 0x66ffd9, 1, 0.5);
+    this.lockedTxt = kos ? addPixelText(this, 120, 30, '', 8, 0xff5d8f, 0.5, 0.5, 230) : undefined;
+
+    if (kos) {
+      this.add
+        .rectangle(120, this.gridTop + (this.rowStep * 4) / 2 - 2, 232, this.rowStep * 4 + 2, 0x181430)
+        .setStrokeStyle(2, 0x5d4e9e);
+    } else {
+      this.add.rectangle(180, 128, 336, 184, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    }
     this.gridContainer = this.add.container(0, 0);
 
-    this.prevBtn = this.add.image(56, 246, 'ui_btn').setDisplaySize(68, 18);
-    this.prevTxt = addPixelText(this, 56, 246, '< PREV', 8, 0xffffff, 0.5, 0.5);
-    this.pageTxt = addPixelText(this, 134, 246, '1 / 1', 8, 0xb8a1ff, 0.5, 0.5);
-    this.nextBtn = this.add.image(212, 246, 'ui_btn').setDisplaySize(68, 18);
-    this.nextTxt = addPixelText(this, 212, 246, 'NEXT >', 8, 0xffffff, 0.5, 0.5);
-    this.backBtn = this.add.image(306, 246, 'ui_btn').setDisplaySize(76, 18);
-    this.backTxt = addPixelText(this, 306, 246, 'BACK', 8, 0xffffff, 0.5, 0.5);
+    const navX = kos ? [38, 97, 156, 212] : [56, 134, 212, 306];
+    const navW = kos ? [60, 0, 60, 40] : [68, 0, 68, 76];
+    this.prevBtn = this.add.image(navX[0], navY, 'ui_btn').setDisplaySize(navW[0], 18);
+    this.prevTxt = addPixelText(this, navX[0], navY, '< PREV', 8, 0xffffff, 0.5, 0.5);
+    this.pageTxt = addPixelText(this, navX[1], navY, '1 / 1', 8, 0xb8a1ff, 0.5, 0.5);
+    this.nextBtn = this.add.image(navX[2], navY, 'ui_btn').setDisplaySize(navW[2], 18);
+    this.nextTxt = addPixelText(this, navX[2], navY, 'NEXT >', 8, 0xffffff, 0.5, 0.5);
+    this.backBtn = this.add.image(navX[3], navY, 'ui_btn').setDisplaySize(navW[3], 18);
+    this.backTxt = addPixelText(this, navX[3], navY, 'BACK', 8, 0xffffff, 0.5, 0.5);
 
     const onPrev = () => {
       if (this.page > 0) {
@@ -157,7 +181,7 @@ export class SkinScene extends Phaser.Scene {
     if (this.focusArea === 'grid') {
       const card = this.cards[this.gridFocusIdx];
       if (card) {
-        this.selectSkin(card.id);
+        this.selectSkin(card.id, card.locked);
       }
     } else {
       if (this.navFocusIdx === 0) onPrev();
@@ -166,7 +190,11 @@ export class SkinScene extends Phaser.Scene {
     }
   }
 
-  private selectSkin(id: string): void {
+  private selectSkin(id: string, locked = false): void {
+    if (locked) {
+      SoundSystem.playHit();
+      return;
+    }
     this.selectedId = id;
     try {
       localStorage.setItem(AVATAR_STORAGE_KEY, id);
@@ -183,18 +211,18 @@ export class SkinScene extends Phaser.Scene {
     const count = this.cards.length;
     if (this.focusArea === 'grid') {
       if (dir === 'left') {
-        if (this.gridFocusIdx % 4 > 0) this.gridFocusIdx--;
+        if (this.gridFocusIdx % this.cols > 0) this.gridFocusIdx--;
       } else if (dir === 'right') {
-        if (this.gridFocusIdx % 4 < 3 && this.gridFocusIdx + 1 < count) this.gridFocusIdx++;
+        if (this.gridFocusIdx % this.cols < this.cols - 1 && this.gridFocusIdx + 1 < count) this.gridFocusIdx++;
       } else if (dir === 'up') {
-        if (this.gridFocusIdx - 4 >= 0) {
-          this.gridFocusIdx -= 4;
+        if (this.gridFocusIdx - this.cols >= 0) {
+          this.gridFocusIdx -= this.cols;
         } else {
           this.focusArea = 'nav';
         }
       } else if (dir === 'down') {
-        if (this.gridFocusIdx + 4 < count) {
-          this.gridFocusIdx += 4;
+        if (this.gridFocusIdx + this.cols < count) {
+          this.gridFocusIdx += this.cols;
         } else {
           this.focusArea = 'nav';
         }
@@ -222,23 +250,29 @@ export class SkinScene extends Phaser.Scene {
     const slice = ALL_SELECTABLE_AVATARS.slice(start, start + SKINS_PER_PAGE);
 
     slice.forEach((avatar, idx) => {
-      const col = idx % 4;
-      const row = Math.floor(idx / 4);
-      const cx = 57 + col * 82;
-      const cy = 68 + row * 59;
+      const col = idx % this.cols;
+      const row = Math.floor(idx / this.cols);
+      const kos = isKaiOsBuild();
+      const cx = kos ? 44 + col * 76 : 57 + col * 82;
+      const cy = kos ? this.gridTop + row * this.rowStep + this.rowStep / 2 : 68 + row * 59;
 
-      const bg = this.add.rectangle(cx, cy, 76, 52, 0x100d24).setStrokeStyle(1, 0x4a3b7d);
+      const bg = this.add.rectangle(cx, cy, kos ? 72 : 76, kos ? this.rowStep - 4 : 52, 0x100d24).setStrokeStyle(1, 0x4a3b7d);
       const sprite = this.add.sprite(cx, cy - 8, `player_${avatar.id}`, 0).setScale(1.65);
       const label = addPixelText(this, cx, cy + 16, avatar.label, 8, 0xffffff, 0.5, 0.5, 72);
+      const locked = isKaiOsBuild() && !isSkinUnlocked(avatar.id);
 
       bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
         this.focusArea = 'grid';
         this.gridFocusIdx = idx;
-        this.selectSkin(avatar.id);
+        this.selectSkin(avatar.id, locked);
       });
 
       this.gridContainer.add([bg, sprite, label]);
-      this.cards.push({ id: avatar.id, bg, sprite, label });
+      if (locked) {
+        sprite.setTint(0x2a2447).setTintMode(Phaser.TintModes.FILL);
+        this.gridContainer.add(this.add.image(cx, cy - 8, 'ui_lock').setScale(1.5));
+      }
+      this.cards.push({ id: avatar.id, locked, bg, sprite, label });
     });
 
     this.pageTxt.setText(`${this.page + 1} / ${totalPages}`);
@@ -263,9 +297,14 @@ export class SkinScene extends Phaser.Scene {
         c.label.setTint(0x66ffd9);
       } else {
         c.bg.setStrokeStyle(1, 0x4a3b7d);
-        c.label.setTint(0xffffff);
+        c.label.setTint(c.locked ? 0x8a82a8 : 0xffffff);
       }
     });
+
+    if (this.lockedTxt) {
+      const focusedCard = this.focusArea === 'grid' ? this.cards[this.gridFocusIdx] : undefined;
+      this.lockedTxt.setText(focusedCard?.locked ? 'LOCKED - FIND IT IN A LOOTBOX' : '');
+    }
 
     this.prevBtn.setTexture(showNavFocus && this.navFocusIdx === 0 ? 'ui_btn_hover' : 'ui_btn');
     this.prevTxt.setTint(showNavFocus && this.navFocusIdx === 0 ? 0xffe066 : 0xffffff);

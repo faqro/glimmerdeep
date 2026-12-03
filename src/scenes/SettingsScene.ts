@@ -3,6 +3,8 @@ import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { ALL_SELECTABLE_AVATARS, pickRandomPaletteId } from '../data/palettes';
 import { getSavedPetId } from '../data/pets';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { isSkinUnlocked } from '../kaios/KaiOsProgress';
 import { isMobileBuild, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { syncMobileShellControlsState } from '../mobile/MobileShell';
 import { getGamepadButtonTexture } from '../systems/ControlHints';
@@ -11,7 +13,7 @@ import { net } from '../systems/MultiplayerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
 import { isDesktopBuild, isIapBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
 import { isFullscreenOptionAvailable } from '../utils/FullscreenSupport';
-import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { addScreenBackdrop, getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 type SettingsTab = 'game' | 'audio' | 'gamepad' | 'keyboard';
 
@@ -47,6 +49,7 @@ export class SettingsScene extends Phaser.Scene {
   private scrollY = 0;
   private maxScrollY = 0;
   private scrollViewTop = 78;
+  private kaiListBottom = 217;
   private scrollViewH = 140;
   private scrollRowStep = 23;
   private scrollRowH = 19;
@@ -72,7 +75,7 @@ export class SettingsScene extends Phaser.Scene {
   }
 
   create(): void {
-    setupMenuViewport(this);
+    setupMenuViewport(this, true);
     this.activeTab = 'game';
     this.tabFocusIdx = 0;
     this.focusArea = 'list';
@@ -82,32 +85,51 @@ export class SettingsScene extends Phaser.Scene {
     this.lastPadConnected = inputSystem.isGamepadConnected();
     this.lastPadBrand = inputSystem.gamepadBrand;
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
+    addScreenBackdrop(this, 0x0e0c21);
 
-    addPixelText(this, 16, 16, 'SETTINGS', 16, 0xf49ac1, 0, 0.5);
+    // KaiOS is portrait: a 240-wide layout with the list taking all the height above the BACK/CREDITS row.
+    const kos = isKaiOsBuild();
+    const sh = this.scale.height;
+    this.kaiListBottom = sh - 34;
+    addPixelText(this, kos ? 8 : 16, kos ? 14 : 16, 'SETTINGS', 16, 0xf49ac1, 0, 0.5);
     this.padStatusTxt = addPixelText(this, 344, 16, '', 8, 0x66ffd9, 1, 0.5);
     this.refreshPadStatus();
 
-    const tabs: Array<{ tab: SettingsTab; label: string; x: number }> = [
-      { tab: 'game', label: 'GAME', x: 54 },
-      { tab: 'audio', label: 'AUDIO', x: 138 },
-      { tab: 'gamepad', label: 'GAMEPAD', x: 222 },
-      { tab: 'keyboard', label: 'KEYS', x: 306 },
-    ];
+    // KaiOS has no gamepad or keyboard support, so only the Game and Audio tabs exist there.
+    const tabs: Array<{ tab: SettingsTab; label: string; x: number }> = kos
+      ? [
+          { tab: 'game', label: 'GAME', x: 64 },
+          { tab: 'audio', label: 'AUDIO', x: 176 },
+        ]
+      : [
+          { tab: 'game', label: 'GAME', x: 54 },
+          { tab: 'audio', label: 'AUDIO', x: 138 },
+          { tab: 'gamepad', label: 'GAMEPAD', x: 222 },
+          { tab: 'keyboard', label: 'KEYS', x: 306 },
+        ];
     for (const t of tabs) {
-      const bg = this.add.image(t.x, 38, 'ui_btn').setDisplaySize(78, 18);
-      const txt = addPixelText(this, t.x, 38, t.label, 8, 0xffffff, 0.5, 0.5);
+      const tabY = kos ? 40 : 38;
+      const bg = this.add.image(t.x, tabY, 'ui_btn').setDisplaySize(kos ? 100 : 78, 18);
+      const txt = addPixelText(this, t.x, tabY, t.label, 8, 0xffffff, 0.5, 0.5);
       bg.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
         this.selectTab(t.tab);
       });
       this.tabButtons.push({ tab: t.tab, bg, txt });
     }
 
-    this.add.rectangle(180, 143, 336, 174, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    if (kos) {
+      this.add.rectangle(120, (52 + this.kaiListBottom) / 2, 232, this.kaiListBottom - 52, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    } else {
+      this.add.rectangle(180, 143, 336, 174, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    }
     this.contentContainer = this.add.container(0, 0);
 
-    this.backBtn = this.add.image(124, 248, 'ui_btn').setDisplaySize(96, 18);
-    this.backTxt = addPixelText(this, 124, 248, 'BACK', 8, 0xffffff, 0.5, 0.5);
+    const bottomY = kos ? sh - 17 : 248;
+    const backX = kos ? 62 : 124;
+    const creditsX = kos ? 178 : 236;
+    const bottomW = kos ? 100 : 96;
+    this.backBtn = this.add.image(backX, bottomY, 'ui_btn').setDisplaySize(bottomW, 18);
+    this.backTxt = addPixelText(this, backX, bottomY, 'BACK', 8, 0xffffff, 0.5, 0.5);
     const onBack = () => {
       if (this.creditsOverlay?.visible) {
         this.closeCreditsModal();
@@ -123,8 +145,8 @@ export class SettingsScene extends Phaser.Scene {
     });
     this.backBtn.on('pointerout', () => this.refreshFocus());
 
-    this.creditsBtn = this.add.image(236, 248, 'ui_btn').setDisplaySize(96, 18);
-    this.creditsTxt = addPixelText(this, 236, 248, 'CREDITS', 8, 0xffffff, 0.5, 0.5);
+    this.creditsBtn = this.add.image(creditsX, bottomY, 'ui_btn').setDisplaySize(bottomW, 18);
+    this.creditsTxt = addPixelText(this, creditsX, bottomY, 'CREDITS', 8, 0xffffff, 0.5, 0.5);
     this.creditsBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => this.openCreditsModal());
     this.creditsBtn.on('pointerover', () => {
       this.creditsBtn.setTexture('ui_btn_hover');
@@ -368,8 +390,12 @@ export class SettingsScene extends Phaser.Scene {
 
   private buildCreditsOverlay(): void {
     this.creditsOverlay = this.add.container(0, 0).setVisible(false).setDepth(40);
-    const dim = this.add.rectangle(180, 135, 360, 270, 0x0b0917, 0.85).setInteractive();
-    const panel = this.add.rectangle(180, 135, 316, 186, 0x181430).setStrokeStyle(2, 0x5d4e9e);
+    const kos = isKaiOsBuild();
+    if (kos) this.creditsOverlay.setPosition((this.scale.width - 360) / 2, (this.scale.height - 270) / 2);
+    const dim = this.add
+      .rectangle(180, 135, kos ? 720 : 360, kos ? 720 : 270, 0x0b0917, 0.85)
+      .setInteractive();
+    const panel = this.add.rectangle(180, 135, kos ? 228 : 316, 186, 0x181430).setStrokeStyle(2, 0x5d4e9e);
     const heading = addPixelText(this, 180, 62, 'GLIMMERDEEP', 10, 0xf49ac1, 0.5, 0.5);
     const body = addPixelText(
       this,
@@ -391,7 +417,7 @@ export class SettingsScene extends Phaser.Scene {
       0xffffff,
       0.5,
       0.5,
-      300
+      kos ? 216 : 300
     );
     const closeBtn = this.add.image(180, 206, 'ui_btn_hover').setDisplaySize(96, 18);
     const closeTxt = addPixelText(this, 180, 206, 'CLOSE', 8, 0xffe066, 0.5, 0.5);
@@ -411,6 +437,10 @@ export class SettingsScene extends Phaser.Scene {
   }
 
   private refreshPadStatus(): void {
+    if (isKaiOsBuild()) {
+      this.padStatusTxt.setText('');
+      return;
+    }
     const connected = inputSystem.isGamepadConnected();
     const brandLabel = inputSystem.gamepadBrand === 'playstation' ? 'PS' : 'XBOX';
     this.padStatusTxt
@@ -483,13 +513,14 @@ export class SettingsScene extends Phaser.Scene {
   }
 
   private renderOptionList(titleStr: string, defs: SettingOptionRow[]): void {
-    const title = addPixelText(this, 180, 66, titleStr, 8, 0xffe066, 0.5, 0.5);
+    const kos = isKaiOsBuild();
+    const title = addPixelText(this, kos ? 120 : 180, kos ? 58 : 66, titleStr, 8, 0xffe066, 0.5, 0.5);
     this.contentContainer.add(title);
 
     const step = 23;
     const rowH = 19;
-    const viewTop = 78;
-    const viewH = 140;
+    const viewTop = kos ? 70 : 78;
+    const viewH = kos ? this.kaiListBottom - 6 - viewTop : 140;
     const startY = viewTop + 11;
     const visibleCount = Math.floor((viewH + (step - rowH)) / step);
     const scrollable = defs.length > visibleCount;
@@ -508,10 +539,10 @@ export class SettingsScene extends Phaser.Scene {
       this.contentContainer.add(targetContainer);
     }
 
-    const rowCenterX = scrollable ? 174 : 180;
-    const rowWidth = scrollable ? 292 : 304;
-    const lblX = scrollable ? 36 : 40;
-    const valX = scrollable ? 312 : 318;
+    const rowCenterX = kos ? (scrollable ? 114 : 120) : scrollable ? 174 : 180;
+    const rowWidth = kos ? (scrollable ? 210 : 220) : scrollable ? 292 : 304;
+    const lblX = kos ? 14 : scrollable ? 36 : 40;
+    const valX = kos ? (scrollable ? 214 : 224) : scrollable ? 312 : 318;
 
     defs.forEach((def, idx) => {
       const y = (scrollable ? startY : 90) + idx * step;
@@ -537,7 +568,7 @@ export class SettingsScene extends Phaser.Scene {
     });
 
     if (scrollable) {
-      const trackX = 334;
+      const trackX = kos ? 229 : 334;
       this.scrollTrack = this.add
         .rectangle(trackX, viewTop + viewH / 2, 6, viewH, 0x100d24)
         .setStrokeStyle(1, 0x4a3b7d);
@@ -717,7 +748,7 @@ export class SettingsScene extends Phaser.Scene {
             } satisfies SettingOptionRow,
           ]
         : []),
-      ...(isDesktopBuild() || isAndroidTvBuild()
+      ...(isDesktopBuild() || (isAndroidTvBuild() && !isKaiOsBuild())
         ? [
             {
               label: 'SMARTPHONE CONTROLLERS',
@@ -776,7 +807,11 @@ export class SettingsScene extends Phaser.Scene {
     if (steamSystem.isAvatarDlcUnlocked()) {
       try {
         const savedAvatar = localStorage.getItem('glimmerdeep_selected_avatar');
-        if (savedAvatar && ALL_SELECTABLE_AVATARS.some((a) => a.id === savedAvatar)) {
+        if (
+          savedAvatar &&
+          ALL_SELECTABLE_AVATARS.some((a) => a.id === savedAvatar) &&
+          (!isKaiOsBuild() || isSkinUnlocked(savedAvatar))
+        ) {
           avatarId = savedAvatar;
         }
       } catch {

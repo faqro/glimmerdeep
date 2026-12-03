@@ -1,3 +1,4 @@
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { isMobileBuild, isMobileMode, mobileInput, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { isAndroidTvBuild } from '../utils/TvLayout';
 import { steamSystem } from './SteamSystem';
@@ -169,7 +170,7 @@ interface PadState {
 }
 
 class InputSystem {
-  private _controlType: ControlType = isMobileBuild() ? 'touch' : 'keyboard';
+  private _controlType: ControlType = isMobileBuild() || isKaiOsBuild() ? 'touch' : 'keyboard';
   private _layoutIndex = 0;
   private _gamepadConnected = false;
   private _gamepadName = '';
@@ -267,6 +268,8 @@ class InputSystem {
   }
 
   public setControlType(type: ControlType): void {
+    // The KaiOS keypad is the only input device; keyboard/gamepad switching never applies.
+    if (isKaiOsBuild()) return;
     if (this._controlType === type) return;
     this._controlType = type;
     for (const cb of this.controlTypeListeners) {
@@ -328,7 +331,8 @@ class InputSystem {
   }
 
   private setupGlobalListeners(): void {
-    if (typeof window === 'undefined' || this.started) return;
+    // KaiOS has no keyboard, pointer or gamepad support; KaiOsInput feeds navigation through mobileInput.
+    if (typeof window === 'undefined' || this.started || isKaiOsBuild()) return;
     this.started = true;
 
     window.addEventListener('keydown', (ev) => {

@@ -11,6 +11,8 @@
     "build:mobile": "tsc --noEmit && vite build --config vite.mobile.config.ts",
     "build:tv": "tsc --noEmit && vite build --config vite.tv.config.ts",
     "build:vega": "tsc --noEmit && vite build --config vite.vega.config.ts",
+    "build:kaios": "tsc --noEmit && vite build --config vite.kaios.config.ts",
+    "dev:kaios": "vite --config vite.kaios.config.ts",
     "android:sync": "npm run build:mobile && npx cap sync android",
     "android:sync:tv": "npm run build:tv && npx cap sync android",
     "android:build": "npm run android:sync && cd android && gradlew.bat assembleDebug",

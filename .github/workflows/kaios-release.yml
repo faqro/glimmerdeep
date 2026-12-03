@@ -1,0 +1,77 @@
+name: KaiOS Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      test_ads:
+        description: 'Build with KaiAds test mode enabled (never submit a test-ads build to the KaiStore)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-kaios:
+    name: KaiOS 3.0 (packaged app ZIP -> GitHub Release)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The loader is bundled into the app as KaiAds requires; it is not committed to the repository.
+      - name: Download KaiAds SDK loader
+        run: |
+          mkdir -p kaios/vendor
+          curl -fsSL https://static.kaiads.com/ads-sdk/KaiAds-SDK-v5.zip -o kaiads-sdk.zip
+          unzip -j -o kaiads-sdk.zip kaiads.v5.min.js -d kaios/vendor
+          test -s kaios/vendor/kaiads.v5.min.js
+          rm -f kaiads-sdk.zip
+
+      - name: Build KaiOS bundle
+        env:
+          VITE_KAIADS_PUBLISHER_ID: ${{ secrets.KAIADS_PUBLISHER_ID }}
+          VITE_KAIADS_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.test_ads && '1' || '0' }}
+          VITE_TURN_CREDENTIALS_URL: ${{ vars.VITE_TURN_CREDENTIALS_URL }}
+        run: |
+          if [ -z "$VITE_KAIADS_PUBLISHER_ID" ]; then
+            echo "Missing KAIADS_PUBLISHER_ID secret" >&2
+            exit 1
+          fi
+          npm run build:kaios
+
+      - name: Package KaiOS app and store assets
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name || github.run_number }}
+        run: |
+          mkdir -p release-artifacts store-assets
+          # manifest.webmanifest and index.html must sit at the ZIP root.
+          (cd dist-kaios && zip -r -X "../release-artifacts/glimmerdeep-${TAG_NAME}-kaios.zip" .)
+          # Marketing banner, screenshots and launcher icons for the manual KaiStore submission.
+          cp -r kaios/store/. store-assets/
+          cp kaios/icons/glimmerdeep_56.png kaios/icons/glimmerdeep_112.png store-assets/
+          (cd store-assets && zip -r -X "../release-artifacts/glimmerdeep-${TAG_NAME}-kaios-store-assets.zip" .)
+
+      - name: Upload KaiOS packages to GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*.zip
+
+      - name: Upload KaiOS workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glimmerdeep-kaios
+          path: release-artifacts/*.zip

@@ -1,3 +1,6 @@
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { isPetUnlocked } from '../kaios/KaiOsProgress';
+
 export type PetMoveStyle = 'cat' | 'dog' | 'bird' | 'hop' | 'float';
 export type PetCategory = 'cat' | 'dog' | 'bird' | 'special';
 
@@ -325,6 +328,7 @@ export function getSavedPetId(): string | null {
   try {
     const saved = localStorage.getItem(PET_STORAGE_KEY);
     if (!saved || saved === 'none') return null;
+    if (isKaiOsBuild() && !isPetUnlocked(saved)) return null;
     return ALL_PETS.some((p) => p.id === saved) ? saved : null;
   } catch {
     return null;

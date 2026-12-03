@@ -1,6 +1,8 @@
 import { joinRoom as joinNostrRoom, JsonValue, Room } from 'trystero';
 import { joinRoom as joinMqttRoom } from '@trystero-p2p/mqtt';
-import { pickRandomPaletteId } from '../data/palettes';
+import { PLAYER_PALETTES, pickRandomPaletteId } from '../data/palettes';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { isSkinUnlocked } from '../kaios/KaiOsProgress';
 import { GameMode, LobbyPlayerInfo, PlayerStateSnapshot } from '../types/game';
 import { isSteamworksBuild, steamSystem } from './SteamSystem';
 
@@ -616,9 +618,17 @@ export class MultiplayerSystem {
       const selfInfo = this.players.get(this.localPeerId);
       if (selfInfo && info.paletteId === selfInfo.paletteId && (this.mode !== 'host' && (info.isHost || this.localPeerId > fromPeer))) {
         const used = Array.from(this.players.values()).map((p) => p.paletteId);
-        this.localPaletteId = pickRandomPaletteId(used);
-        selfInfo.paletteId = this.localPaletteId;
-        this.sendLobbyFn?.(selfInfo);
+        // KaiOS players may only re-roll into skins they own; without a free owned skin the duplicate stays.
+        const ownedFree = isKaiOsBuild()
+          ? PLAYER_PALETTES.filter((p) => !used.includes(p.id) && isSkinUnlocked(p.id))
+          : null;
+        if (!ownedFree || ownedFree.length > 0) {
+          this.localPaletteId = ownedFree
+            ? ownedFree[Math.floor(Math.random() * ownedFree.length)].id
+            : pickRandomPaletteId(used);
+          selfInfo.paletteId = this.localPaletteId;
+          this.sendLobbyFn?.(selfInfo);
+        }
       }
 
       if (isNew) {

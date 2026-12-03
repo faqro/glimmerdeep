@@ -1,3 +1,4 @@
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { GameAction, GamepadBrand, GamepadButtonId, inputSystem } from './InputSystem';
 
 export function getGamepadButtonTexture(
@@ -128,6 +129,28 @@ export function getControlIconTexture(action: GameAction): string {
 
 export function getControlActionText(action: GameAction): string {
   const type = inputSystem.controlType;
+  if (isKaiOsBuild()) {
+    switch (action) {
+      case 'interact':
+        return 'L-SOFT';
+      case 'dodge':
+        return '#';
+      case 'map':
+        return '*';
+      case 'drop':
+        return '0';
+      case 'pause':
+        return 'R-SOFT';
+      case 'attack':
+        return 'OK';
+      case 'prevSlot':
+        return '1';
+      case 'nextSlot':
+        return '3';
+      default:
+        return '';
+    }
+  }
   if (type === 'gamepad') {
     return getGamepadButtonLabel(inputSystem.getButtonForAction(action));
   }

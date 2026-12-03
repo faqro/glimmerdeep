@@ -192,6 +192,15 @@ class SoundSystemImpl {
     this.playActiveTrack();
   }
 
+  // Silences background music while a fullscreen ad owns the screen (KaiOS build).
+  pauseMusicForAd(): void {
+    this.tracks[this.activeTrack]?.pause();
+  }
+
+  resumeMusicAfterAd(): void {
+    if (this.bgmStarted) this.playActiveTrack();
+  }
+
   private playOggSfx(url: string, volume = 0.38): void {
     if (typeof window === 'undefined' || this._muted) return;
     const audio = new Audio(url);

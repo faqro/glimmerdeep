@@ -1,6 +1,9 @@
 import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
+import { kaiAds } from '../kaios/KaiAds';
+import { isKaiOsBuild } from '../kaios/KaiOsBuild';
+import { recordGameFinished } from '../kaios/KaiOsProgress';
 import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
@@ -23,13 +26,19 @@ export class GameOverScene extends Phaser.Scene {
   }
 
   create(data: GameOverData): void {
-    setupMenuViewport(this);
+    setupMenuViewport(this, 'center');
     if (phoneControllerHost.active) {
       phoneControllerHost.uiForwarding = true;
       phoneControllerHost.uiForwardPause = true;
     }
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('menu');
+    // Keypad users are usually mashing OK (attack) when they die; give the result screen a moment before
+    // buttons work, and show the finished-game ad once the screen has been seen.
+    const inputReadyAt = performance.now() + (isKaiOsBuild() ? 700 : 0);
+    if (isKaiOsBuild() && recordGameFinished()) {
+      this.time.delayedCall(600, () => void kaiAds.showFullscreen('game_end'));
+    }
     net.onLobbyUpdate = undefined;
     net.onGameStart = undefined;
     net.onRemotePlayerState = undefined;
@@ -40,7 +49,11 @@ export class GameOverScene extends Phaser.Scene {
     net.onPeerJoined = undefined;
     net.onPeerLeft = undefined;
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917);
+    const kos = isKaiOsBuild();
+    // On KaiOS the 360x270 design is shown unscaled around its centre, so the backdrop only needs to be oversized
+    // and the 270px panel/buttons are narrowed to fit the 240px screen.
+    if (kos) this.add.rectangle(180, 135, 480, 480, 0x0b0917);
+    else this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917);
     const glow = this.add
       .image(180, 90, 'glow_soft')
       .setScale(3.5)
@@ -49,7 +62,7 @@ export class GameOverScene extends Phaser.Scene {
       .setBlendMode(Phaser.BlendModes.ADD);
     this.tweens.add({ targets: glow, alpha: 0.55, duration: 1800, yoyo: true, repeat: -1 });
 
-    this.add.image(180, 135, 'ui_panel').setDisplaySize(270, 168);
+    this.add.image(180, 135, 'ui_panel').setDisplaySize(kos ? 228 : 270, 168);
 
     addPixelText(
       this,
@@ -85,6 +98,7 @@ export class GameOverScene extends Phaser.Scene {
       btn.on('pointerout', () => btn.setTexture('ui_btn'));
       btn.on('pointerdown', goMenu);
       this.unsubBtn = inputSystem.onButton((b) => {
+        if (performance.now() < inputReadyAt) return;
         if (b === 'e' || b === 'space' || b === 'esc') goMenu();
       });
       this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -107,8 +121,10 @@ export class GameOverScene extends Phaser.Scene {
       250
     );
 
-    const menuBtn = this.add.image(115, 188, 'ui_btn').setDisplaySize(106, 22);
-    const menuTxt = addPixelText(this, 115, 188, 'MAIN MENU', 8, 0xffffff, 0.5, 0.5);
+    const menuBtnX = kos ? 124 : 115;
+    const againBtnX = kos ? 236 : 245;
+    const menuBtn = this.add.image(menuBtnX, 188, 'ui_btn').setDisplaySize(kos ? 104 : 106, 22);
+    const menuTxt = addPixelText(this, menuBtnX, 188, 'MAIN MENU', 8, 0xffffff, 0.5, 0.5);
     const onMenu = () => {
       SoundSystem.playPickup();
       net.disconnect();
@@ -121,10 +137,10 @@ export class GameOverScene extends Phaser.Scene {
 
     let playAgainReady = net.mode === 'host';
     const playAgainBtn = this.add
-      .image(245, 188, 'ui_btn')
-      .setDisplaySize(116, 22)
+      .image(againBtnX, 188, 'ui_btn')
+      .setDisplaySize(kos ? 104 : 116, 22)
       .setAlpha(playAgainReady ? 1 : 0.4);
-    const playAgainTxt = addPixelText(this, 245, 188, 'PLAY AGAIN', 8, playAgainReady ? 0xffffff : 0x9d8ce0, 0.5, 0.5);
+    const playAgainTxt = addPixelText(this, againBtnX, 188, 'PLAY AGAIN', 8, playAgainReady ? 0xffffff : 0x9d8ce0, 0.5, 0.5);
 
     const onPlayAgain = () => {
       if (!playAgainReady) return;
@@ -165,6 +181,7 @@ export class GameOverScene extends Phaser.Scene {
       }
     });
     this.unsubBtn = inputSystem.onButton((b: VirtualButton) => {
+      if (performance.now() < inputReadyAt) return;
       if (b === 'esc') {
         onMenu();
         return;
