@@ -14,7 +14,14 @@ Coming soon:
 - [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
 - [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [Fire OS (Mobile/Fire TV)]() (Solo/Online, Local for Fire TV)
+- KaiOS (Solo/Online)
 - PS Vita (Solo/Online)
+- Microsoft Store (Solo/Online)
+
+In consideration:
+- PS3 (Solo/Online/Local)
+- PSP (Solo)
+- Wii U (Solo/Online/Local)
 
 ## Local Development
 
