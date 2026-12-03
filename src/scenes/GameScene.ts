@@ -1356,6 +1356,16 @@ export class GameScene extends Phaser.Scene {
             this.destroyCrateByKey(ev.targetId);
           }
         }
+      } else if (ev.kind === 'spike' && ev.targetId) {
+        // An ally stepped on a spike trap: arm the same trap here so its animation plays (only they take the damage)
+        if (ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy) {
+          const trap = this.spikeTraps[Number(ev.targetId)];
+          if (trap && trap.state === 'idle') {
+            trap.state = 'armed';
+            trap.standMs = 500;
+            trap.sprite.setTint(0xffe066);
+          }
+        }
       } else if (ev.kind === 'enemy_hit' && ev.targetId) {
         const dmg = ev.uses ?? 1;
         if (ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy && this.isRoomAuthority()) {
@@ -12063,6 +12073,15 @@ export class GameScene extends Phaser.Scene {
           s.state = 'armed';
           s.standMs = 500; // Half the previous 1000ms delay
           s.sprite.setTint(0xffe066);
+          if (net.mode !== 'solo') {
+            net.broadcastInteract({
+              peerId: this.playerState.id,
+              gx: this.currentRoom.gx,
+              gy: this.currentRoom.gy,
+              kind: 'spike',
+              targetId: String(this.spikeTraps.indexOf(s)),
+            });
+          }
         }
       } else if (s.state === 'armed') {
         s.standMs -= delta;
@@ -13049,7 +13068,7 @@ export class GameScene extends Phaser.Scene {
     const pickTargetY = () => (Math.random() < 0.55 ? Phaser.Math.FloatBetween(22, h - 18) : h + 10);
 
     if (showRain) {
-      const targetDrops = isAcidRain ? 42 : 34;
+      const targetDrops = isAcidRain ? 42 : 17;
       while (this.rainDrops.length < targetDrops) {
         const ty = pickTargetY();
         this.rainDrops.push({

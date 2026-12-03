@@ -10,6 +10,7 @@ import { GameAction, GamepadBrand, GamepadButtonId, inputSystem } from '../syste
 import { net } from '../systems/MultiplayerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
 import { isDesktopBuild, isIapBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import { isFullscreenOptionAvailable } from '../utils/FullscreenSupport';
 import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 type SettingsTab = 'game' | 'audio' | 'gamepad' | 'keyboard';
@@ -603,15 +604,19 @@ export class SettingsScene extends Phaser.Scene {
 
   private renderGameTab(): void {
     const rows: SettingOptionRow[] = [
-      {
-        label: 'FULLSCREEN',
-        getValue: () => (this.scale.isFullscreen ? 'ON' : 'OFF'),
-        onChange: () => {
-          SoundSystem.playSwing();
-          if (this.scale.isFullscreen) this.scale.stopFullscreen();
-          else this.scale.startFullscreen();
-        },
-      },
+      ...(isFullscreenOptionAvailable()
+        ? [
+            {
+              label: 'FULLSCREEN',
+              getValue: () => (this.scale.isFullscreen ? 'ON' : 'OFF'),
+              onChange: () => {
+                SoundSystem.playSwing();
+                if (this.scale.isFullscreen) this.scale.stopFullscreen();
+                else this.scale.startFullscreen();
+              },
+            },
+          ]
+        : []),
       {
         label: 'SCREEN SHAKE',
         getValue: () => (settingsSystem.current.screenShake ? 'ON' : 'OFF'),

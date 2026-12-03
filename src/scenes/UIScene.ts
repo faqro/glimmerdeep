@@ -11,6 +11,7 @@ import { GameAction, inputSystem, localCoopSession } from '../systems/InputSyste
 import { net } from '../systems/MultiplayerSystem';
 import { filterProfanity, settingsSystem } from '../systems/SettingsSystem';
 import { isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
+import { isFullscreenOptionAvailable } from '../utils/FullscreenSupport';
 import { PlayerStateSnapshot, RoomData, ShopStockItem } from '../types/game';
 
 export interface UIStatePayload {
@@ -584,10 +585,12 @@ export class UIScene extends Phaser.Scene {
     this.basePauseButtons.push(muteEntry);
     this.pauseButtons.push(muteEntry);
 
-    const fsEntry = mkBtn(156, 'FULLSCREEN', () => {
-      if (this.scale.isFullscreen) this.scale.stopFullscreen();
-      else this.scale.startFullscreen();
-    });
+    const fsEntry = isFullscreenOptionAvailable()
+      ? mkBtn(156, 'FULLSCREEN', () => {
+          if (this.scale.isFullscreen) this.scale.stopFullscreen();
+          else this.scale.startFullscreen();
+        })
+      : null;
 
     const skipEntry = mkBtn(
       166,
@@ -621,8 +624,7 @@ export class UIScene extends Phaser.Scene {
       resumeEntry.txt,
       muteBtn,
       muteTxt,
-      fsEntry.bg,
-      fsEntry.txt,
+      ...(fsEntry ? [fsEntry.bg, fsEntry.txt] : []),
       skipEntry.bg,
       skipEntry.txt,
       quitEntry.bg,
@@ -638,23 +640,23 @@ export class UIScene extends Phaser.Scene {
     const hasSkip = Boolean(this.onSkipTutorialCallback);
     this.pausePlayersPanel.setVisible(isOnline);
     const menuX = isOnline ? 102 : 180;
-    this.pausePanel.setPosition(menuX, 135).setSize(isOnline ? 156 : 180, hasSkip ? 162 : 138);
-    this.pauseTitleTxt.setPosition(menuX, hasSkip ? 68 : 80);
+    // Without the FULLSCREEN button the menu has one fewer row, so shrink the panel and recentre the content.
+    const rowsRemoved = isFullscreenOptionAvailable() ? 0 : 1;
+    const shift = rowsRemoved * 12;
+    this.pausePanel
+      .setPosition(menuX, 135)
+      .setSize(isOnline ? 156 : 180, (hasSkip ? 162 : 138) - rowsRemoved * 24);
+    this.pauseTitleTxt.setPosition(menuX, (hasSkip ? 68 : 80) + shift);
 
     if (hasSkip && this.skipTutorialPauseBtn) {
       this.skipTutorialPauseBtn.bg.setVisible(true);
       this.skipTutorialPauseBtn.txt.setVisible(true);
-      this.pauseButtons = [
-        this.basePauseButtons[0],
-        this.basePauseButtons[1],
-        this.basePauseButtons[2],
-        this.skipTutorialPauseBtn,
-        this.basePauseButtons[3],
-      ];
-      const ys = [94, 118, 142, 166, 190];
+      const base = this.basePauseButtons;
+      this.pauseButtons = [...base.slice(0, -1), this.skipTutorialPauseBtn, base[base.length - 1]];
       this.pauseButtons.forEach((b, i) => {
-        b.bg.setPosition(menuX, ys[i]).setDisplaySize(isOnline ? 120 : 128, 20);
-        b.txt.setPosition(menuX, ys[i]);
+        const y = 94 + i * 24 + shift;
+        b.bg.setPosition(menuX, y).setDisplaySize(isOnline ? 120 : 128, 20);
+        b.txt.setPosition(menuX, y);
       });
     } else {
       if (this.skipTutorialPauseBtn) {
@@ -662,10 +664,10 @@ export class UIScene extends Phaser.Scene {
         this.skipTutorialPauseBtn.txt.setVisible(false);
       }
       this.pauseButtons = [...this.basePauseButtons];
-      const ys = [108, 132, 156, 180];
       this.pauseButtons.forEach((b, i) => {
-        b.bg.setPosition(menuX, ys[i]).setDisplaySize(isOnline ? 120 : 128, 20);
-        b.txt.setPosition(menuX, ys[i]);
+        const y = 108 + i * 24 + shift;
+        b.bg.setPosition(menuX, y).setDisplaySize(isOnline ? 120 : 128, 20);
+        b.txt.setPosition(menuX, y);
       });
     }
 

@@ -171,7 +171,8 @@ export interface NetInteractEvent {
     | 'pillar_use'
     | 'boss_summon'
     | 'game_over'
-    | 'enemy_move';
+    | 'enemy_move'
+    | 'spike';
   targetId?: string;
   lootKind?: 'shard' | 'item' | 'heart' | 'chest';
   amount?: number;
