@@ -8,12 +8,12 @@ Available on:
 - [Web/PWA](https://faqro.github.io/glimmerdeep) (Solo/Online)
 - [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (Solo)
 - [Nintendo 3DS](https://github.com/faqro/glimmerdeep-3ds/releases/latest) (Solo/Online)
+- [Nintendo Wii](https://github.com/faqro/glimmerdeep-wii/releases/latest) (Solo/Online/Local)
 
 Coming soon:
 - [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
 - [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [Fire OS (Mobile/Fire TV)]() (Solo/Online, Local for Fire TV)
-- Wii (Solo/Online/Local)
 - PS Vita (Solo/Online)
 
 ## Local Development
