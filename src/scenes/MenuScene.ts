@@ -24,12 +24,15 @@ import {
 } from '../systems/SteamSystem';
 import { getMenuViewportWidth, isAndroidTvBuild, isWideTvLayout, setupMenuViewport, addScreenBackdrop } from '../utils/TvLayout';
 import { getDailySeed } from '../utils/SeededGenerator';
+import { DEFAULT_USERNAME, sanitizeUsername } from '../utils/Username';
 
 const USERNAME_STORAGE_KEY = 'glimmerdeep_username';
 const AVATAR_STORAGE_KEY = 'glimmerdeep_selected_avatar';
 
 export class MenuScene extends Phaser.Scene {
   private playerName = 'Wanderer';
+  // True while the name is the one supplied by Steam / Google Play Games; the username rules only apply to typed names.
+  private nameFromService = false;
   private joinCode = '';
   private activeField: 'none' | 'name' | 'code' = 'none';
 
@@ -101,18 +104,20 @@ export class MenuScene extends Phaser.Scene {
     const isPlay = isGooglePlayBuild();
     const hasIap = isIapBuild();
     if (isSteam || isPlay) {
+      this.nameFromService = true;
       this.playerName = steamSystem.getCachedPlayerName() || 'Wanderer';
       void steamSystem.refreshPlayerName().then((sn) => {
-        if (sn && this.scene.isActive('MenuScene')) {
+        if (sn && this.scene.isActive('MenuScene') && this.nameFromService) {
           this.playerName = sn;
           this.refreshTextboxes();
         }
       });
     } else {
+      this.nameFromService = false;
       try {
         const saved = localStorage.getItem(USERNAME_STORAGE_KEY);
         if (saved && saved.trim().length > 0) {
-          this.playerName = saved.trim().slice(0, 12);
+          this.playerName = sanitizeUsername(saved.slice(0, 12));
         }
       } catch {
         // ignore storage access errors
@@ -124,8 +129,9 @@ export class MenuScene extends Phaser.Scene {
     const sh = this.scale.height;
     const menuW = getMenuViewportWidth();
     const splash = this.add.image(kos ? sw / 2 : 180, kos ? sh / 2 : 135, 'menu_splash');
-    // On the tall KaiOS screen the art is cropped to the screen ratio instead of sitting letterboxed.
+    // On the tall KaiOS screen and in Handheld Mode the art is cropped to the screen ratio instead of letterboxed.
     if (kos) splash.setScale(Math.max(sw / splash.width, sh / splash.height));
+    else if (isMobileBuild() || isWideTvLayout()) splash.setScale(Math.max(sw / splash.width, sh / splash.height));
     addScreenBackdrop(this, 0x000000, 0.65);
 
     for (let i = 0; i < 20; i++) {
@@ -278,12 +284,14 @@ export class MenuScene extends Phaser.Scene {
             uppercaseOnly: false,
             allowSymbols: true,
             onChange: (val) => {
-              this.playerName = val;
+              this.nameFromService = false;
+              this.playerName = val.replace(/[^a-zA-Z0-9 _-]/g, '');
               this.saveUsername();
               this.refreshTextboxes();
             },
             onEnter: (val) => {
-              this.playerName = val.trim() || 'Wanderer';
+              this.nameFromService = false;
+              this.playerName = sanitizeUsername(val);
               this.saveUsername();
               this.refreshTextboxes();
               this.refreshMobileFocus();
@@ -316,7 +324,7 @@ export class MenuScene extends Phaser.Scene {
     this.createPixelButton(256, btnY, 'PLAY SOLO', () => {
       if (this.joinModal.visible) return;
       SoundSystem.playPickup();
-      const chosenName = this.playerName.trim() || 'Wanderer';
+      const chosenName = this.getEffectiveName();
       net.startSolo(chosenName, this.getChosenAvatarId(), this.getChosenPetId());
       if (chosenName !== 'TESTER' && !settingsSystem.hasCompletedTutorial()) {
         this.scene.start('GameScene', {
@@ -334,7 +342,7 @@ export class MenuScene extends Phaser.Scene {
     this.createPixelButton(256, btnY, 'CREATE CO-OP', () => {
       if (this.joinModal.visible) return;
       SoundSystem.playPickup();
-      net.hostGame(this.playerName.trim() || 'Host', this.getChosenAvatarId(), this.getChosenPetId());
+      net.hostGame(this.getEffectiveName(), this.getChosenAvatarId(), this.getChosenPetId());
       this.scene.start('LobbyScene');
     });
     btnY += btnStep;
@@ -350,7 +358,7 @@ export class MenuScene extends Phaser.Scene {
       this.createPixelButton(256, btnY, 'LOCAL CO-OP', () => {
         if (this.joinModal.visible) return;
         SoundSystem.playPickup();
-        this.scene.start('LocalLobbyScene', { playerName: this.playerName.trim() || 'Wanderer' });
+        this.scene.start('LocalLobbyScene', { playerName: this.getEffectiveName() });
       });
       btnY += btnStep;
     }
@@ -434,7 +442,7 @@ export class MenuScene extends Phaser.Scene {
         net.setSignalingBackend(invite.signaling);
       }
       SoundSystem.playPickup();
-      net.joinGame(invite.roomId, this.playerName.trim() || 'Guest', this.getChosenAvatarId(), this.getChosenPetId());
+      net.joinGame(invite.roomId, this.getEffectiveName(), this.getChosenAvatarId(), this.getChosenPetId());
       this.scene.start('LobbyScene');
     };
     this.unsubSteamInvite = steamSystem.onLobbyJoinInvite(handleSteamInvite);
@@ -467,6 +475,7 @@ export class MenuScene extends Phaser.Scene {
           this.closeJoinModal();
         } else {
           this.activeField = 'none';
+          this.commitName();
           this.refreshTextboxes();
         }
         return;
@@ -477,6 +486,7 @@ export class MenuScene extends Phaser.Scene {
           this.submitJoinCode();
         } else {
           this.activeField = 'none';
+          this.commitName();
           this.refreshTextboxes();
         }
         return;
@@ -484,6 +494,7 @@ export class MenuScene extends Phaser.Scene {
 
       if (ev.key === 'Backspace') {
         if (this.activeField === 'name') {
+          this.nameFromService = false;
           this.playerName = this.playerName.slice(0, -1);
           this.saveUsername();
         } else if (this.activeField === 'code') {
@@ -505,6 +516,7 @@ export class MenuScene extends Phaser.Scene {
       if (typed.length === 1) {
         if (this.activeField === 'name') {
           if (this.playerName.length < 12 && /^[a-zA-Z0-9 _-]$/.test(typed)) {
+            this.nameFromService = false;
             this.playerName += typed;
             this.saveUsername();
             this.refreshTextboxes();
@@ -533,6 +545,7 @@ export class MenuScene extends Phaser.Scene {
       } else if (this.activeField === 'name') {
         const cleaned = text.replace(/[^a-zA-Z0-9 _-]/g, '');
         if (cleaned.length > 0) {
+          this.nameFromService = false;
           this.playerName = (this.playerName + cleaned).slice(0, 12);
           this.saveUsername();
           this.refreshTextboxes();
@@ -550,8 +563,9 @@ export class MenuScene extends Phaser.Scene {
     // The modal keeps its 360x270 design; on KaiOS it is shifted to the middle of the portrait canvas.
     const kos = isKaiOsBuild();
     if (kos) this.joinModal.setPosition((this.scale.width - 360) / 2, (this.scale.height - 270) / 2);
+    const bigDim = kos || isMobileBuild() || isWideTvLayout();
     const dim = this.add
-      .rectangle(180, 135, kos ? 720 : getMenuViewportWidth(), kos ? 720 : 270, 0x0b0917, 0.78)
+      .rectangle(180, 135, bigDim ? 720 : getMenuViewportWidth(), bigDim ? 720 : 270, 0x0b0917, 0.78)
       .setInteractive();
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(210, 114);
     const title = addPixelText(this, 180, 96, 'ENTER INVITE CODE', 8, 0xf49ac1, 0.5, 0.5);
@@ -649,7 +663,7 @@ export class MenuScene extends Phaser.Scene {
       SoundSystem.playPickup();
       this.scene.start('PhoneControllerScene', {
         code,
-        playerName: this.playerName.trim() || 'Phone',
+        playerName: this.getEffectiveName(),
       });
       return;
     }
@@ -658,15 +672,29 @@ export class MenuScene extends Phaser.Scene {
       return;
     }
     SoundSystem.playPickup();
-    net.joinGame(code, this.playerName.trim() || 'Guest', this.getChosenAvatarId(), this.getChosenPetId());
+    net.joinGame(code, this.getEffectiveName(), this.getChosenAvatarId(), this.getChosenPetId());
     this.scene.start('LobbyScene');
   }
 
+  // The name sent to the game: service names pass through untouched, typed names are cleaned up.
+  private getEffectiveName(): string {
+    if (this.nameFromService) return this.playerName.trim() || DEFAULT_USERNAME;
+    return sanitizeUsername(this.playerName);
+  }
+
+  // Applies the username rules to the text box once editing ends.
+  private commitName(): void {
+    if (this.nameFromService) return;
+    this.playerName = sanitizeUsername(this.playerName);
+    this.saveUsername();
+  }
+
   private saveUsername(): void {
+    if (this.nameFromService) return;
     try {
-      const trimmed = this.playerName.trim();
-      if (trimmed.length > 0) {
-        localStorage.setItem(USERNAME_STORAGE_KEY, trimmed);
+      const cleaned = sanitizeUsername(this.playerName, '');
+      if (cleaned.length > 0) {
+        localStorage.setItem(USERNAME_STORAGE_KEY, cleaned);
       } else {
         localStorage.removeItem(USERNAME_STORAGE_KEY);
       }
@@ -926,12 +954,14 @@ export class MenuScene extends Phaser.Scene {
         uppercaseOnly: false,
         allowSymbols: true,
         onChange: (val) => {
-          this.playerName = val;
+          this.nameFromService = false;
+          this.playerName = val.replace(/[^a-zA-Z0-9 _-]/g, '');
           this.saveUsername();
           this.refreshTextboxes();
         },
         onEnter: (val) => {
-          this.playerName = val.trim() || 'Wanderer';
+          this.nameFromService = false;
+          this.playerName = sanitizeUsername(val);
           this.saveUsername();
           this.refreshTextboxes();
           this.refreshMobileFocus();

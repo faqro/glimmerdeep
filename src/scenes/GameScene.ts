@@ -7,7 +7,8 @@ import { getPetById, getSavedPetId, PetDef } from '../data/pets';
 import { ROOM_TEMPLATES } from '../data/roomTemplates';
 import { WEAPONS } from '../data/weapons';
 import { SoundSystem } from '../audio/SoundSystem';
-import { isMobileMode, mobileInput } from '../mobile/MobileInput';
+import { getHandheldViewportSize, isHandheldViewport } from '../utils/TvLayout';
+import { isMobileBuild, isMobileMode, mobileInput } from '../mobile/MobileInput';
 import { kaiAds } from '../kaios/KaiAds';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { getKaiOsHeight, getKaiOsRoomView, KAIOS_W } from '../kaios/KaiOsLayout';
@@ -41,6 +42,68 @@ import {
 } from '../types/game';
 import { SeededRandom, getDailySeed } from '../utils/SeededGenerator';
 import { UIScene } from './UIScene';
+import { CapeSystem } from '../systems/CapeSystem';
+import { FlameSystem } from '../systems/FlameSystem';
+
+// Arcade separates on Y before X here (no gravity) and decides purely by how far each axis overlaps. A player
+// sliding along a wall while pressing slightly into it (or resting flush with a floating-point sliver of overlap)
+// therefore got treated as landing on the wall's edge and stopped dead. Resolve the player's contact with static
+// walls and crates along the axis of least penetration instead, never through a face that has another wall
+// tile right behind it: a wall made of 16px tiles has seams, and pushing the player out through a seam (the
+// body's corner clipping the next tile along) made it stick while walking along a wall.
+type SolidProbe = (x: number, y: number, except: Phaser.Physics.Arcade.StaticBody) => boolean;
+function makeStaticContactResolver(isSolidAt: SolidProbe): (a: unknown, b: unknown) => boolean {
+  return (a, b) => {
+    const body = (a as Phaser.GameObjects.GameObject).body as Phaser.Physics.Arcade.Body | null;
+    const wall = (b as Phaser.GameObjects.GameObject).body as Phaser.Physics.Arcade.StaticBody | null;
+    if (!body || !wall) return true;
+
+    const fromLeft = body.right - wall.left;
+    const fromRight = wall.right - body.left;
+    const fromTop = body.bottom - wall.top;
+    const fromBottom = wall.bottom - body.top;
+    const shiftX = fromLeft < fromRight ? -fromLeft : fromRight;
+    const shiftY = fromTop < fromBottom ? -fromTop : fromBottom;
+
+    const midX = (wall.left + wall.right) / 2;
+    const midY = (wall.top + wall.bottom) / 2;
+    const xInternal = shiftX < 0 ? isSolidAt(wall.left - 1, midY, wall) : isSolidAt(wall.right + 1, midY, wall);
+    const yInternal = shiftY < 0 ? isSolidAt(midX, wall.top - 1, wall) : isSolidAt(midX, wall.bottom + 1, wall);
+
+    let useX = Math.abs(shiftX) <= Math.abs(shiftY);
+    if (xInternal !== yInternal) useX = yInternal;
+
+    if (useX) {
+      body.x += shiftX;
+      if (body.velocity.x * shiftX < 0) body.velocity.x = 0;
+    } else {
+      body.y += shiftY;
+      if (body.velocity.y * shiftY < 0) body.velocity.y = 0;
+    }
+    body.updateCenter();
+    return false;
+  };
+}
+
+// Push blocks keep Arcade's separation; only floating-point slivers of contact are ignored.
+const GRAZE_EPSILON = 0.05;
+function ignoreGrazingContact(a: unknown, b: unknown): boolean {
+  const ba = (a as Phaser.GameObjects.GameObject).body as Phaser.Physics.Arcade.Body | null;
+  const bb = (b as Phaser.GameObjects.GameObject).body as Phaser.Physics.Arcade.Body | null;
+  if (!ba || !bb) return true;
+  const overlapX = Math.min(ba.right, bb.right) - Math.max(ba.left, bb.left);
+  const overlapY = Math.min(ba.bottom, bb.bottom) - Math.max(ba.top, bb.top);
+  return Math.min(overlapX, overlapY) > GRAZE_EPSILON;
+}
+
+const ROOM_ENTRY_GRACE_MS = 500;
+const ENEMY_SPAWN_IN_MS = 500;
+// Slight orange tint on a player who is on fire.
+const BURNING_TINT = 0xffbe85;
+// How long a spike stab holds the player in place (the spikes stay out longer than this).
+const SPIKE_PIN_MS = 250;
+// Floor 1-6 bosses each play their own, longer entrance (see updateBossSpawnIn / drawBossSpawnFx).
+const BOSS_SPAWN_IN_MS = 1600;
 
 interface ActiveEnemy {
   uid: string;
@@ -75,6 +138,12 @@ interface ActiveEnemy {
   burnTickMs: number;
   burnFxMs: number;
   hitFlashMs: number;
+  // Counts down while the enemy plays its spawn-in animation; it can neither act nor be hurt until it reaches 0.
+  spawnInMs?: number;
+  spawnBaseScale?: number;
+  spawnTotalMs?: number;
+  spawnOriginY?: number;
+  spawnGfx?: Phaser.GameObjects.Graphics;
   phase: number;
   bossStep?: number;
   shieldOrbs?: Phaser.GameObjects.Image[];
@@ -112,6 +181,9 @@ interface ActivePet {
   hopCooldownMs: number;
   isFlying: boolean;
   facingLeft: boolean;
+  // Remote owners only: where the owner was last frame, to spot a respawn teleport
+  lastOwnerX?: number;
+  lastOwnerY?: number;
 }
 
 interface ActiveProjectile {
@@ -460,6 +532,24 @@ export class GameScene extends Phaser.Scene {
   private ui!: UIScene;
   private attackCooldownMs = 0;
   private invulnMs = 0;
+  // Half a second of damage immunity (including spikes and lava) every time a room is entered.
+  private roomEntryGraceMs = 0;
+  private capes!: CapeSystem;
+  private flames!: FlameSystem;
+  private flamesFxMs = 0;
+
+  private readonly pushOutOfStaticBody = makeStaticContactResolver((x, y, except) => this.isStaticSolidAt(x, y, except));
+
+  private isStaticSolidAt(x: number, y: number, except: Phaser.Physics.Arcade.StaticBody): boolean {
+    for (const group of [this.wallGroup, this.crateGroup]) {
+      for (const obj of group.getChildren()) {
+        const b = (obj as Phaser.GameObjects.GameObject).body as Phaser.Physics.Arcade.StaticBody | null;
+        if (!b || b === except || !b.enable) continue;
+        if (x >= b.left && x < b.right && y >= b.top && y < b.bottom) return true;
+      }
+    }
+    return false;
+  }
   private dodgeMs = 0;
   private dodgeVx = 0;
   private dodgeVy = 0;
@@ -499,6 +589,7 @@ export class GameScene extends Phaser.Scene {
     merchant?: Phaser.GameObjects.Image;
     shrine?: Phaser.GameObjects.Image;
     altar?: Phaser.GameObjects.Image;
+    anvil?: Phaser.GameObjects.Image;
     portal?: Phaser.GameObjects.Image;
     beamGfx?: Phaser.GameObjects.Graphics;
     beamTarget?: Phaser.GameObjects.Image;
@@ -519,6 +610,18 @@ export class GameScene extends Phaser.Scene {
 
   private getRenderScale(): number {
     return localCoopSession.active ? 4 : 1;
+  }
+
+  // Handheld Mode: the canvas matches the phone's game container and the room is scaled up to fill it.
+  private isHandheldView(): boolean {
+    return isHandheldViewport() && !localCoopSession.active;
+  }
+
+  // A normal 11x11-tile room (176px) fills most of the short side of the canvas with a little breathing room around
+  // its edges; larger rooms scroll, so they are zoomed out a bit to keep more of the room in view.
+  private getHandheldRoomZoom(scrolling: boolean): number {
+    const shortSide = Math.min(this.scale.width, this.scale.height);
+    return scrolling ? shortSide / 250 : shortSide / 204;
   }
 
   create(data: {
@@ -692,6 +795,8 @@ export class GameScene extends Phaser.Scene {
     }
     this.currentRoom = this.floor.rooms[spawnGy][spawnGx];
 
+    this.capes = new CapeSystem(this);
+    this.flames = new FlameSystem(this);
     this.roomGroup = this.add.group();
     this.wallGroup = this.physics.add.staticGroup();
     this.crateGroup = this.physics.add.staticGroup();
@@ -711,13 +816,22 @@ export class GameScene extends Phaser.Scene {
         this.scale.setGameSize(KAIOS_W, getKaiOsHeight());
       }
       this.cameras.main.setViewport(0, view.y, KAIOS_W, view.size);
+    } else if (this.isHandheldView()) {
+      const { w, h } = getHandheldViewportSize();
+      if (this.scale.width !== w || this.scale.height !== h) {
+        this.scale.setGameSize(w, h);
+      }
     } else if (this.scale.width !== targetW || this.scale.height !== targetH) {
       this.scale.setGameSize(targetW, targetH);
     }
 
     this.physics.world.setBounds(0, 0, 176, 176);
     this.cameras.main.setZoom(
-      isKaiOsBuild() ? getKaiOsRoomView().zoom : (localCoopSession.active ? 0.84 : 1.18) * renderScale
+      isKaiOsBuild()
+        ? getKaiOsRoomView().zoom
+        : this.isHandheldView()
+          ? this.getHandheldRoomZoom(false)
+          : (localCoopSession.active ? 0.84 : 1.18) * renderScale
     );
     this.cameras.main.centerOn(88, 88);
     const origShake = this.cameras.main.shake.bind(this.cameras.main);
@@ -786,9 +900,9 @@ export class GameScene extends Phaser.Scene {
         sp.setSize(7, 7);
         sp.setOffset(4.5, 9.5);
         sp.setCollideWorldBounds(true);
-        this.physics.add.collider(sp, this.wallGroup);
-        this.physics.add.collider(sp, this.crateGroup);
-        this.physics.add.collider(sp, this.pushBlockGroup);
+        this.physics.add.collider(sp, this.wallGroup, undefined, this.pushOutOfStaticBody);
+        this.physics.add.collider(sp, this.crateGroup, undefined, this.pushOutOfStaticBody);
+        this.physics.add.collider(sp, this.pushBlockGroup, undefined, ignoreGrazingContact);
         this.physics.add.collider(sp, this.doorBlockGroup, undefined, (_p, blockerObj) => {
           const b = blockerObj as Phaser.GameObjects.GameObject;
           if (!b.getData('isDoorGate')) return false;
@@ -848,9 +962,9 @@ export class GameScene extends Phaser.Scene {
       this.wardRing = this.add.circle(88, 88, 13, 0x6ef3ff, 0.12).setStrokeStyle(1, 0x6ef3ff, 0.85).setDepth(11).setVisible(false);
       this.aimReticle = this.add.circle(88, 88, 2, 0xffe066, 0.9).setStrokeStyle(1, 0x100d24, 0.9).setDepth(15).setVisible(false);
 
-      this.physics.add.collider(this.playerSprite, this.wallGroup);
-      this.physics.add.collider(this.playerSprite, this.crateGroup);
-      this.physics.add.collider(this.playerSprite, this.pushBlockGroup);
+      this.physics.add.collider(this.playerSprite, this.wallGroup, undefined, this.pushOutOfStaticBody);
+      this.physics.add.collider(this.playerSprite, this.crateGroup, undefined, this.pushOutOfStaticBody);
+      this.physics.add.collider(this.playerSprite, this.pushBlockGroup, undefined, ignoreGrazingContact);
       this.physics.add.collider(this.playerSprite, this.doorBlockGroup, undefined, (_p, blockerObj) => {
         const b = blockerObj as Phaser.GameObjects.GameObject;
         if (!b.getData('isDoorGate')) return false;
@@ -1101,87 +1215,86 @@ export class GameScene extends Phaser.Scene {
     kb.on('keydown-D', () => switchSpectator(1));
 
     this.input.mouse?.disableContextMenu();
-    if (!isMobileMode()) {
-      this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-        if (this.paused || this.ui.isOverlayOpen()) return;
+    // Registered regardless of mode: the floating touch overlay can appear or vanish mid-game.
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (isMobileMode() || this.paused || this.ui.isOverlayOpen()) return;
+      runForKeyboardPlayer(() => {
+        if (pointer.rightButtonDown()) {
+          this.handleSecondaryAction();
+        } else {
+          this.handlePrimaryAttack();
+        }
+      });
+    });
+    this.input.on(
+      'wheel',
+      (
+        _pointer: Phaser.Input.Pointer,
+        _currentlyOver: Phaser.GameObjects.GameObject[],
+        _deltaX: number,
+        deltaY: number
+      ) => {
+        if (isMobileMode() || this.paused || this.ui.isOverlayOpen() || deltaY === 0) return;
         runForKeyboardPlayer(() => {
-          if (pointer.rightButtonDown()) {
-            this.handleSecondaryAction();
-          } else {
-            this.handlePrimaryAttack();
-          }
+          const step = deltaY > 0 ? 1 : 2;
+          this.playerState.activeSlot = (this.playerState.activeSlot + step) % 3;
         });
-      });
-      this.input.on(
-        'wheel',
-        (
-          _pointer: Phaser.Input.Pointer,
-          _currentlyOver: Phaser.GameObjects.GameObject[],
-          _deltaX: number,
-          deltaY: number
-        ) => {
-          if (this.paused || this.ui.isOverlayOpen() || deltaY === 0) return;
-          runForKeyboardPlayer(() => {
-            const step = deltaY > 0 ? 1 : 2;
-            this.playerState.activeSlot = (this.playerState.activeSlot + step) % 3;
-          });
-        }
-      );
-    } else {
-      const unsubBtn = mobileInput.onButton((btn) => {
-        if (btn === 'tab') {
-          this.ui.toggleMap();
-        } else if (btn === 'esc') {
-          if (this.ui.isOverlayOpen()) {
-            this.ui.closeShop();
-            this.ui.closeMap();
-            this.paused = this.ui.togglePause(false);
-          } else {
-            this.paused = this.ui.togglePause();
-          }
-        } else if (btn === 'q') {
-          if (!this.paused && !this.ui.isOverlayOpen() && !this.playerState.downed) {
-            this.dropActiveItem();
-          }
-        } else if (btn === 'prevSlot') {
-          if (!this.paused && !this.ui.isOverlayOpen()) {
-            this.playerState.activeSlot = (this.playerState.activeSlot + 2) % 3;
-          }
-        } else if (btn === 'nextSlot') {
-          if (!this.paused && !this.ui.isOverlayOpen()) {
-            this.playerState.activeSlot = (this.playerState.activeSlot + 1) % 3;
-          }
-        } else if (btn === 'chat') {
-          if (!this.paused && !this.ui.isOverlayOpen()) {
-            this.ui.openChatGamepad();
-          }
-        } else if (btn === 'e') {
-          if (!this.paused && !this.ui.isOverlayOpen()) {
-            this.handleInteract();
-          }
-        }
-      });
+      }
+    );
 
-      const unsubSlot = mobileInput.onSelectSlot((slotIdx) => {
-        if (!this.paused && !this.ui.isOverlayOpen() && slotIdx >= 0 && slotIdx < 3) {
-          if (this.playerState.activeSlot !== slotIdx) {
-            this.playerState.activeSlot = slotIdx;
-            SoundSystem.playSwing();
-          }
+    const unsubBtn = mobileInput.onButton((btn) => {
+      if (btn === 'tab') {
+        this.ui.toggleMap();
+      } else if (btn === 'esc') {
+        if (this.ui.isOverlayOpen()) {
+          this.ui.closeShop();
+          this.ui.closeMap();
+          this.paused = this.ui.togglePause(false);
+        } else {
+          this.paused = this.ui.togglePause();
         }
-      });
+      } else if (btn === 'q') {
+        if (!this.paused && !this.ui.isOverlayOpen() && !this.playerState.downed) {
+          this.dropActiveItem();
+        }
+      } else if (btn === 'prevSlot') {
+        if (!this.paused && !this.ui.isOverlayOpen()) {
+          this.playerState.activeSlot = (this.playerState.activeSlot + 2) % 3;
+        }
+      } else if (btn === 'nextSlot') {
+        if (!this.paused && !this.ui.isOverlayOpen()) {
+          this.playerState.activeSlot = (this.playerState.activeSlot + 1) % 3;
+        }
+      } else if (btn === 'chat') {
+        if (!this.paused && !this.ui.isOverlayOpen()) {
+          this.ui.openChatGamepad();
+        }
+      } else if (btn === 'e') {
+        if (!this.paused && !this.ui.isOverlayOpen()) {
+          this.handleInteract();
+        }
+      }
+    });
 
-      const unsubNav = mobileInput.onNav((dir) => {
-        if (dir === 'left') switchSpectator(-1);
-        else if (dir === 'right') switchSpectator(1);
-      });
+    const unsubSlot = mobileInput.onSelectSlot((slotIdx) => {
+      if (!this.paused && !this.ui.isOverlayOpen() && slotIdx >= 0 && slotIdx < 3) {
+        if (this.playerState.activeSlot !== slotIdx) {
+          this.playerState.activeSlot = slotIdx;
+          SoundSystem.playSwing();
+        }
+      }
+    });
 
-      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-        unsubBtn();
-        unsubSlot();
-        unsubNav();
-      });
-    }
+    const unsubNav = mobileInput.onNav((dir) => {
+      if (dir === 'left') switchSpectator(-1);
+      else if (dir === 'right') switchSpectator(1);
+    });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      unsubBtn();
+      unsubSlot();
+      unsubNav();
+    });
   }
 
   private setupNetworking(): void {
@@ -1355,6 +1468,14 @@ export class GameScene extends Phaser.Scene {
           if (pObj) {
             this.drawPillarVisual(pObj.gfx, pObj.tx, pObj.ty, true);
             this.spawnParticles(pObj.x, pObj.y, 0x94a3b8, 10);
+          }
+        }
+      } else if (ev.kind === 'anvil_use') {
+        const targetRoom = this.floor.rooms[ev.gy]?.[ev.gx];
+        if (targetRoom) {
+          targetRoom.anvilUsed = true;
+          if (ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy) {
+            this.specialObjs.anvil?.setAlpha(0.45);
           }
         }
       } else if (ev.kind === 'buy' && ev.uses !== undefined) {
@@ -1648,6 +1769,8 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
+      this.syncAnvilDoors();
+
       // Sync ranged projectiles from host when host is in the same room
       if (sync.hostGx === this.currentRoom.gx && sync.hostGy === this.currentRoom.gy && sync.projectiles) {
         this.applySyncedProjectiles(this.currentRoom.gx, this.currentRoom.gy, sync.projectiles);
@@ -1664,6 +1787,7 @@ export class GameScene extends Phaser.Scene {
       r.cleared = sync.cleared;
       r.doorsLocked = sync.doorsLocked;
       if (sync.bossDefeated !== undefined) r.bossDefeated = sync.bossDefeated;
+      this.syncAnvilDoors();
 
       const syncedIds = new Set(sync.enemies.map((es) => es.uid));
       for (const es of sync.enemies) {
@@ -2022,8 +2146,15 @@ export class GameScene extends Phaser.Scene {
 
     const room = this.floor.rooms[gy][gx];
     this.currentRoom = room;
+    this.syncAnvilDoors();
+    const firstVisit = !room.visited;
     room.visited = true;
 
+    this.roomEntryGraceMs = ROOM_ENTRY_GRACE_MS;
+    this.invulnMs = Math.max(this.invulnMs, ROOM_ENTRY_GRACE_MS);
+    for (const lp of this.localPlayers) {
+      lp.invulnMs = Math.max(lp.invulnMs, ROOM_ENTRY_GRACE_MS);
+    }
     const wTiles = room.widthTiles ?? 11;
     const hTiles = room.heightTiles ?? 11;
     this.roomWidthPx = wTiles * 16;
@@ -2072,19 +2203,24 @@ export class GameScene extends Phaser.Scene {
       }
     } else if (wTiles > 11 || hTiles > 11) {
       const cam = this.cameras.main;
+      const handheld = this.isHandheldView();
       // KaiOS shows the room in a fixed window, so scrolling rooms zoom out a little to keep more of them visible.
       if (isKaiOsBuild()) cam.setZoom(getKaiOsRoomView().zoom * 0.8);
+      else if (handheld) cam.setZoom(this.getHandheldRoomZoom(true));
       const viewW = cam.width / cam.zoom;
       const viewH = cam.height / cam.zoom;
-      const hudPadX = isKaiOsBuild() ? 0 : 64;
+      // The HUD margins only exist on the standard layout; KaiOS and Handheld Mode draw the room edge to edge.
+      const edgeToEdge = isKaiOsBuild() || handheld;
+      const hudPadX = edgeToEdge ? 0 : 64;
       const bx = this.roomWidthPx < viewW ? -(viewW - this.roomWidthPx) / 2 : -hudPadX;
-      const by = this.roomHeightPx < viewH ? -(viewH - this.roomHeightPx) / 2 : isKaiOsBuild() ? 0 : -18;
+      const by = this.roomHeightPx < viewH ? -(viewH - this.roomHeightPx) / 2 : edgeToEdge ? 0 : -18;
       const bw = Math.max(this.roomWidthPx + hudPadX * 2, viewW);
-      const bh = Math.max(this.roomHeightPx + (isKaiOsBuild() ? 0 : 36), viewH);
+      const bh = Math.max(this.roomHeightPx + (edgeToEdge ? 0 : 36), viewH);
       cam.setBounds(bx, by, bw, bh);
       cam.startFollow(this.playerSprite, true, 0.16, 0.16);
     } else {
       if (isKaiOsBuild()) this.cameras.main.setZoom(getKaiOsRoomView().zoom);
+      else if (this.isHandheldView()) this.cameras.main.setZoom(this.getHandheldRoomZoom(false));
       this.cameras.main.stopFollow();
       this.cameras.main.removeBounds();
       this.cameras.main.centerOn(88, 88);
@@ -2241,7 +2377,7 @@ export class GameScene extends Phaser.Scene {
         solidWallTiles.add(`20,${ty}`);
       }
     }
-    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' && room.type !== 'puzzle') {
+    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' && room.type !== 'puzzle' && room.type !== 'maze' && room.type !== 'anvil') {
       for (const p of template.pillars) {
         const px = p.tx * 16 + 8;
         const py = p.ty * 16 + 8;
@@ -2249,7 +2385,7 @@ export class GameScene extends Phaser.Scene {
         solidWallTiles.add(`${p.tx},${p.ty}`);
       }
     }
-    if ((room.type === 'puzzle' || room.type === 'secret') && room.puzzleObstacles) {
+    if ((room.type === 'puzzle' || room.type === 'secret' || room.type === 'maze') && room.puzzleObstacles) {
       for (const obs of room.puzzleObstacles) {
         solidWallTiles.add(`${obs.tx},${obs.ty}`);
       }
@@ -2307,14 +2443,32 @@ export class GameScene extends Phaser.Scene {
               wGfx.fillRect(tx * 16 + 6, ty * 16 + 5, 4, 6);
             }
 
-            // Secret wall crack hint
+            // Secret wall crack hint, or the reinforced stone door of an anvil room
             const isSecretHint =
               !room.hallwayDoors &&
               ((ty === 0 && tx === 5 && room.connections.secretNorth && !room.secretRevealed) ||
                 (ty === hTiles - 1 && tx === 5 && room.connections.secretSouth && !room.secretRevealed) ||
                 (tx === 0 && ty === 5 && room.connections.secretWest && !room.secretRevealed) ||
                 (tx === wTiles - 1 && ty === 5 && room.connections.secretEast && !room.secretRevealed));
-            if (isSecretHint) {
+            if (isSecretHint && room.anvilWall) {
+              const bx = tx * 16;
+              const by = ty * 16;
+              wGfx.fillStyle(0x1f2937, 1);
+              wGfx.fillRect(bx, by, 16, 16);
+              wGfx.fillStyle(0x6b7280, 1);
+              wGfx.fillRect(bx + 1, by + 1, 14, 14);
+              wGfx.fillStyle(0x9ca3af, 1);
+              wGfx.fillRect(bx + 1, by + 1, 14, 1);
+              wGfx.fillRect(bx + 1, by + 1, 1, 14);
+              wGfx.fillStyle(0x374151, 1);
+              wGfx.fillRect(bx + 7, by + 1, 2, 14);
+              wGfx.fillRect(bx + 1, by + 7, 14, 2);
+              wGfx.fillStyle(0xd1d5db, 1);
+              wGfx.fillRect(bx + 3, by + 3, 2, 2);
+              wGfx.fillRect(bx + 11, by + 3, 2, 2);
+              wGfx.fillRect(bx + 3, by + 11, 2, 2);
+              wGfx.fillRect(bx + 11, by + 11, 2, 2);
+            } else if (isSecretHint) {
               wGfx.fillStyle(biome.accent, 0.7);
               wGfx.fillRect(tx * 16 + 6, ty * 16 + 4, 2, 8);
               wGfx.fillRect(tx * 16 + 8, ty * 16 + 6, 3, 2);
@@ -2581,7 +2735,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Pillars & Props (skip pillars in boss/healing/puzzle rooms, normal merchant rooms, hallway, test room, and tutorial room)
-    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' && room.type !== 'puzzle') {
+    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' && room.type !== 'puzzle' && room.type !== 'maze' && room.type !== 'anvil') {
       for (const p of template.pillars) {
         const px = p.tx * 16 + 8;
         const py = p.ty * 16 + 8;
@@ -2723,8 +2877,9 @@ export class GameScene extends Phaser.Scene {
       if (aliveList.length > 0) {
         room.doorsLocked = true;
         for (const es of aliveList) {
-          this.spawnEnemyEntity(es.uid, es.defId, es.x, es.y, es.hp, es.maxHp, !!es.isElite, false);
+          this.spawnEnemyEntity(es.uid, es.defId, es.x, es.y, es.hp, es.maxHp, !!es.isElite, false, firstVisit);
         }
+        if (firstVisit) SoundSystem.playEnemySpawn();
       } else {
         room.cleared = true;
         room.doorsLocked = false;
@@ -2745,7 +2900,8 @@ export class GameScene extends Phaser.Scene {
           const bossDef = BOSSES[biome.bossId];
           const playerScale = 1 + Math.max(0, net.players.size - 1) * 0.45;
           const bHp = Math.round(bossDef.hp * playerScale);
-          this.spawnEnemyEntity('boss', bossDef.id, 128, 88, bHp, bHp, false, true);
+          this.spawnEnemyEntity('boss', bossDef.id, 128, 88, bHp, bHp, false, true, firstVisit);
+          if (firstVisit) SoundSystem.playEnemySpawn();
           this.ui.showToast(`${bossDef.name}: ${bossDef.subtitle}`, '#ff75c3');
           SoundSystem.setMusicTrack('boss');
         }
@@ -2778,7 +2934,11 @@ export class GameScene extends Phaser.Scene {
       this.specialObjs.altar = this.add.image(88, 84, 'obj_altar').setDepth(6);
       if (room.eventUsed) this.specialObjs.altar.setAlpha(0.45);
       this.roomGroup.add(this.specialObjs.altar);
-    } else if (room.type === 'puzzle' || room.type === 'secret') {
+    } else if (room.type === 'anvil') {
+      this.specialObjs.anvil = this.add.image(88, 84, 'obj_anvil').setDepth(6);
+      if (room.anvilUsed) this.specialObjs.anvil.setAlpha(0.45);
+      this.roomGroup.add(this.specialObjs.anvil);
+    } else if (room.type === 'puzzle' || room.type === 'secret' || room.type === 'maze') {
       if (room.puzzleObstacles) {
         for (const obs of room.puzzleObstacles) {
           const ox = obs.tx * 16 + 8;
@@ -3267,7 +3427,8 @@ export class GameScene extends Phaser.Scene {
     hp: number,
     maxHp: number,
     isElite: boolean,
-    isBoss: boolean
+    isBoss: boolean,
+    spawnIn = false
   ): void {
     const def = isBoss ? BOSSES[defId] : ENEMIES[defId];
     if (!def) return;
@@ -3280,6 +3441,15 @@ export class GameScene extends Phaser.Scene {
     } else if (isElite) {
       sprite.setScale(1.35);
       sprite.setTint(0xffd275);
+    }
+    const animateSpawn = spawnIn && defId !== 'tutorial_dummy' && defId !== 'nyarlathotep';
+    const spawnBaseScale = sprite.scaleX;
+    let spawnGfx: Phaser.GameObjects.Graphics | undefined;
+    if (animateSpawn) {
+      if (isBoss) sprite.setAlpha(0);
+      else sprite.setAlpha(0.25).setScale(spawnBaseScale * 0.4);
+      spawnGfx = this.add.graphics().setDepth(5);
+      this.roomGroup.add(spawnGfx);
     }
     sprite.setCollideWorldBounds(true);
     this.enemyGroup.add(sprite);
@@ -3295,7 +3465,7 @@ export class GameScene extends Phaser.Scene {
       shieldOrbs = [];
       for (let i = 0; i < 3; i++) {
         const orb = this.add.image(x, y, 'obj_crystal_shield').setDepth(10);
-        if (i >= 2) orb.setVisible(false);
+        if (i >= 2 || animateSpawn) orb.setVisible(false);
         this.roomGroup.add(orb);
         shieldOrbs.push(orb);
       }
@@ -3328,7 +3498,332 @@ export class GameScene extends Phaser.Scene {
       phase: 1,
       shieldOrbs,
       shieldAngle: 0,
+      ...(animateSpawn
+        ? {
+            spawnInMs: isBoss ? BOSS_SPAWN_IN_MS : ENEMY_SPAWN_IN_MS,
+            spawnTotalMs: isBoss ? BOSS_SPAWN_IN_MS : ENEMY_SPAWN_IN_MS,
+            spawnBaseScale,
+            spawnGfx,
+            spawnOriginY: y,
+          }
+        : {}),
     });
+  }
+
+  // Plays the spawn-in; the enemy stays inert and untouchable until it finishes. Regular enemies rise out of a dark
+  // circle, floor 1-6 bosses each get their own entrance.
+  private updateEnemySpawnIn(e: ActiveEnemy, delta: number): void {
+    e.spawnInMs = Math.max(0, (e.spawnInMs ?? 0) - delta);
+    const base = e.spawnBaseScale ?? 1;
+    const total = e.spawnTotalMs ?? ENEMY_SPAWN_IN_MS;
+    const t = 1 - e.spawnInMs / total;
+    e.sprite.setVelocity(0, 0);
+    e.sprite.setDepth(6 + (e.sprite.y + 4) / 1000);
+    if (e.isBoss) {
+      this.drawBossSpawnFx(e, t);
+      if (e.spawnInMs > 0) {
+        this.updateBossSpawnSprite(e, t, base);
+        return;
+      }
+      e.sprite.setCrop();
+      e.sprite.setAlpha(1).setScale(base);
+      if (e.spawnOriginY !== undefined) e.sprite.y = e.spawnOriginY;
+      e.shieldOrbs?.forEach((orb, i) => orb.setVisible(i < 2));
+      e.spawnGfx?.destroy();
+      e.spawnGfx = undefined;
+      return;
+    }
+    this.drawSpawnCircle(e, t);
+    if (e.spawnInMs > 0) {
+      e.sprite.setAlpha(0.25 + 0.75 * t).setScale(base * (0.4 + 0.6 * t));
+      return;
+    }
+    e.sprite.setAlpha(1).setScale(base);
+    e.spawnGfx?.destroy();
+    e.spawnGfx = undefined;
+  }
+
+  // How each boss's body materialises (t runs 0 -> 1 over the spawn-in).
+  private updateBossSpawnSprite(e: ActiveEnemy, t: number, base: number): void {
+    const s = e.sprite;
+    const clamp01 = (v: number) => Phaser.Math.Clamp(v, 0, 1);
+    const eased = 1 - Math.pow(1 - t, 3);
+    let alpha = clamp01((t - 0.2) / 0.6);
+    let sx = base;
+    let sy = base;
+    let cropFrac: number | undefined;
+    let sink = 0;
+
+    switch (e.defId) {
+      case 'hollow_stag': {
+        // Scanned into existence from the antlers down by the moonlight
+        cropFrac = clamp01((t - 0.25) / 0.6);
+        alpha = cropFrac > 0 ? 1 : 0;
+        break;
+      }
+      case 'crystal_guardian': {
+        // Assembles out of the shards with a prismatic flicker
+        alpha = clamp01((t - 0.3) / 0.5) * (Math.sin(t * 70) > -0.3 ? 1 : 0.45);
+        break;
+      }
+      case 'mothercap': {
+        // Swells up like a mushroom with a wobble
+        const grow = 0.25 + 0.75 * eased;
+        const wobble = 0.14 * Math.sin(t * 28) * (1 - t);
+        sx = base * grow * (1 + wobble);
+        sy = base * grow * (1 - wobble);
+        alpha = clamp01((t - 0.1) / 0.4);
+        break;
+      }
+      case 'sludge_empress': {
+        // Rises out of the bubbling pool: the part below the pool surface stays hidden
+        cropFrac = clamp01((t - 0.3) / 0.62);
+        alpha = cropFrac > 0 ? 1 : 0;
+        sink = (1 - cropFrac) * s.height * base;
+        break;
+      }
+      case 'clockwork_witch': {
+        // Skips into place frame by frame, like time stuttering
+        alpha = t < 0.35 ? 0 : Math.floor(t * 16) % 3 === 0 ? 0.3 : 1;
+        break;
+      }
+      case 'withered_everheart': {
+        // Swells with three heartbeats
+        const pulse = [0.3, 0.55, 0.8].reduce((sum, b) => sum + Math.exp(-(((t - b) / 0.05) ** 2)), 0);
+        const grow = (0.7 + 0.3 * eased) * (1 + 0.12 * pulse);
+        sx = base * grow;
+        sy = base * grow;
+        alpha = clamp01((t - 0.1) / 0.4);
+        break;
+      }
+      default:
+        alpha = 0.25 + 0.75 * t;
+        break;
+    }
+
+    s.setAlpha(alpha).setScale(sx, sy);
+    if (cropFrac !== undefined) s.setCrop(0, 0, s.width, s.height * cropFrac);
+    else if (s.isCropped) s.setCrop();
+    if (e.spawnOriginY !== undefined) s.y = e.spawnOriginY + sink;
+  }
+
+  // Floor effects of each boss's entrance, redrawn every frame from t alone.
+  private drawBossSpawnFx(e: ActiveEnemy, t: number): void {
+    const g = e.spawnGfx;
+    if (!g?.active) return;
+    const cx = e.sprite.x;
+    const cy = (e.spawnOriginY ?? e.sprite.y) + 4;
+    const fade = t > 0.85 ? Math.max(0, (1 - t) / 0.15) : 1;
+    const clamp01 = (v: number) => Phaser.Math.Clamp(v, 0, 1);
+    const eased = 1 - Math.pow(1 - clamp01(t), 3);
+    g.clear();
+
+    switch (e.defId) {
+      case 'hollow_stag': {
+        // A column of moonlight, roots erupting from the soil, drifting leaves
+        const colH = 90 * clamp01(t / 0.3);
+        g.fillStyle(0xcfe8ff, 0.22 * fade);
+        g.fillRect(cx - 14, cy - colH, 28, colH);
+        g.fillStyle(0xffffff, 0.3 * fade);
+        g.fillRect(cx - 5, cy - colH, 10, colH);
+        g.fillStyle(0x0b1a2e, 0.55 * fade);
+        g.fillEllipse(cx, cy, 44 * clamp01(t / 0.25), 16 * clamp01(t / 0.25));
+        const grow = clamp01(t / 0.6);
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + 0.35;
+          const len = 30 * grow * (0.7 + 0.3 * ((i * 5) % 3) / 2);
+          let px = cx;
+          let py = cy;
+          for (let seg = 1; seg <= 4; seg++) {
+            const f = seg / 4;
+            const wig = Math.sin(t * 9 + i * 1.7 + seg) * 3 * f;
+            const nx = cx + Math.cos(a) * len * f - Math.sin(a) * wig;
+            const ny = cy + Math.sin(a) * len * f * 0.6 + Math.cos(a) * wig * 0.6;
+            g.lineStyle(3 - Math.floor(f * 1.6), seg % 2 === 0 ? 0x6b4a2b : 0x3b2a1a, 0.95 * fade);
+            g.lineBetween(px, py, nx, ny);
+            px = nx;
+            py = ny;
+          }
+        }
+        for (let i = 0; i < 12; i++) {
+          const a = i * 2.1 + t * 3;
+          const r = 8 + ((i * 7) % 5) * 5;
+          const lx = cx + Math.cos(a) * r;
+          const ly = cy - 6 - ((t * 55 * (0.5 + (i % 4) / 6) + i * 9) % 60);
+          g.fillStyle(i % 2 === 0 ? 0x86efac : 0x4ade80, 0.85 * fade);
+          g.fillRect(Math.round(lx), Math.round(ly), 2, 2);
+        }
+        break;
+      }
+      case 'crystal_guardian': {
+        // Crystal shards erupt around the spot and fold inward, ringed by a prism flash
+        const colors = [0xf9a8d4, 0x67e8f9, 0xc4b5fd, 0xfde68a];
+        const pull = eased;
+        g.fillStyle(0x1e1b4b, 0.5 * fade);
+        g.fillEllipse(cx, cy, 46 * clamp01(t / 0.2), 18 * clamp01(t / 0.2));
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4 + t * 1.2;
+          const r = 6 + 34 * (1 - pull);
+          const sx = cx + Math.cos(a) * r;
+          const sy = cy - 4 + Math.sin(a) * r * 0.6;
+          const size = 8 * (1 - 0.55 * t) * clamp01(t / 0.15);
+          g.fillStyle(colors[i % 4], 0.9 * fade);
+          g.fillTriangle(sx, sy - size, sx - size * 0.55, sy + size * 0.5, sx + size * 0.55, sy + size * 0.5);
+          g.fillStyle(0xffffff, 0.6 * fade);
+          g.fillTriangle(sx, sy - size, sx - size * 0.2, sy, sx + size * 0.15, sy);
+        }
+        g.lineStyle(2, colors[Math.floor(t * 12) % 4], 0.6 * fade);
+        g.strokeEllipse(cx, cy - 4, (12 + 70 * t) * 2 * 0.5, (12 + 70 * t) * 0.6);
+        break;
+      }
+      case 'mothercap': {
+        // Spore puffs bloom outward, small caps pop up in a ring, spores drift up
+        g.fillStyle(0x3b0a45, 0.45 * fade);
+        g.fillEllipse(cx, cy, 52 * clamp01(t / 0.3), 20 * clamp01(t / 0.3));
+        const ring = 8 + 30 * eased;
+        for (let i = 0; i < 10; i++) {
+          const a = (i * Math.PI * 2) / 10 + t * 0.8;
+          g.fillStyle(0xe9d5ff, 0.45 * fade);
+          g.fillCircle(cx + Math.cos(a) * ring, cy - 6 + Math.sin(a) * ring * 0.5, 3 + 2 * Math.sin(t * 14 + i));
+        }
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI * 2) / 8 + 0.4;
+          const pop = clamp01((t - 0.12 - i * 0.04) / 0.25);
+          if (pop <= 0) continue;
+          const px = cx + Math.cos(a) * 30;
+          const py = cy + Math.sin(a) * 15;
+          g.fillStyle(0xfde68a, fade);
+          g.fillRect(Math.round(px - 1), Math.round(py - 5 * pop), 2, Math.round(5 * pop));
+          g.fillStyle(i % 2 === 0 ? 0xf472b6 : 0xc084fc, fade);
+          g.fillEllipse(px, py - 5 * pop, 9 * pop, 5 * pop);
+        }
+        for (let i = 0; i < 14; i++) {
+          const a = i * 1.9;
+          const sx = cx + Math.cos(a) * (6 + ((i * 11) % 28));
+          const sy = cy - ((t * 60 * (0.4 + (i % 5) / 7) + i * 7) % 56);
+          g.fillStyle(0xf5d0fe, 0.7 * fade);
+          g.fillRect(Math.round(sx), Math.round(sy), 1, 1);
+        }
+        break;
+      }
+      case 'sludge_empress': {
+        // A pool of acid sludge opens, bubbles and pops; the Empress surges out of it
+        const open = clamp01(t / 0.3);
+        g.fillStyle(0x14532d, 0.9 * fade);
+        g.fillEllipse(cx, cy + 2, 56 * open, 22 * open);
+        g.fillStyle(0x22c55e, 0.55 * fade);
+        g.fillEllipse(cx, cy + 2, 44 * open, 16 * open);
+        g.lineStyle(1, 0x86efac, 0.9 * fade);
+        g.strokeEllipse(cx, cy + 2, 56 * open, 22 * open);
+        for (let i = 0; i < 8; i++) {
+          const phase = (t * 3.2 + i * 0.37) % 1;
+          const a = i * 2.4;
+          const bx = cx + Math.cos(a) * (6 + (i % 4) * 6);
+          const by = cy + 2 + Math.sin(a) * (2 + (i % 3) * 2);
+          g.lineStyle(1, 0xbbf7d0, (1 - phase) * fade);
+          g.strokeCircle(bx, by - phase * 4, 1 + 3.5 * phase);
+        }
+        const drip = clamp01((t - 0.3) / 0.5);
+        for (let i = 0; i < 6; i++) {
+          const dx = cx - 15 + i * 6;
+          const dl = (4 + (i % 3) * 4) * drip * (1 - clamp01((t - 0.8) / 0.2));
+          g.fillStyle(0x4ade80, 0.9 * fade);
+          g.fillRect(dx, Math.round(cy - 12 - dl), 2, Math.round(dl) + 1);
+        }
+        break;
+      }
+      case 'clockwork_witch': {
+        // A brass clock face and gear ring spin up on the floor, then a time-stop pulse
+        const open = clamp01(t / 0.25);
+        const rx = 24 * open;
+        const ry = 24 * 0.6 * open;
+        g.fillStyle(0x451a03, 0.6 * fade);
+        g.fillEllipse(cx, cy, rx * 2, ry * 2);
+        g.lineStyle(2, 0xfbbf24, 0.95 * fade);
+        g.strokeEllipse(cx, cy, rx * 2, ry * 2);
+        for (let i = 0; i < 12; i++) {
+          const a = (i * Math.PI) / 6;
+          g.lineStyle(1, 0xfde68a, 0.9 * fade);
+          g.lineBetween(
+            cx + Math.cos(a) * rx * 0.82,
+            cy + Math.sin(a) * ry * 0.82,
+            cx + Math.cos(a) * rx * 0.97,
+            cy + Math.sin(a) * ry * 0.97
+          );
+        }
+        const minuteA = -Math.PI / 2 + t * Math.PI * 2 * 3;
+        const hourA = -Math.PI / 2 + t * Math.PI * 2 * 0.5;
+        g.lineStyle(2, 0xfef3c7, fade);
+        g.lineBetween(cx, cy, cx + Math.cos(minuteA) * rx * 0.75, cy + Math.sin(minuteA) * ry * 0.75);
+        g.lineStyle(2, 0xf59e0b, fade);
+        g.lineBetween(cx, cy, cx + Math.cos(hourA) * rx * 0.45, cy + Math.sin(hourA) * ry * 0.45);
+        for (let i = 0; i < 10; i++) {
+          const a = (i * Math.PI) / 5 + t * 2.5 * (i % 2 === 0 ? 1 : -1);
+          g.fillStyle(0xb45309, 0.9 * fade);
+          g.fillRect(Math.round(cx + Math.cos(a) * rx * 1.18) - 1, Math.round(cy + Math.sin(a) * ry * 1.18) - 1, 3, 3);
+        }
+        if (t > 0.78) {
+          const p = (t - 0.78) / 0.22;
+          g.lineStyle(2, 0xfbbf24, (1 - p) * 0.9);
+          g.strokeEllipse(cx, cy, (24 + 60 * p) * 2, (24 + 60 * p) * 1.2);
+        }
+        break;
+      }
+      case 'withered_everheart': {
+        // Thorned, withered vines creep out while heartbeat rings thump across the floor
+        const creep = clamp01(t / 0.55);
+        g.fillStyle(0x1a0510, 0.6 * fade);
+        g.fillEllipse(cx, cy, 50 * clamp01(t / 0.2), 18 * clamp01(t / 0.2));
+        for (let i = 0; i < 10; i++) {
+          const a = (i * Math.PI * 2) / 10 + 0.2;
+          const len = 34 * creep * (1 - 0.4 * clamp01((t - 0.7) / 0.3)) * (0.7 + 0.3 * ((i * 3) % 4) / 3);
+          const ex = cx + Math.cos(a) * len;
+          const ey = cy + Math.sin(a) * len * 0.6;
+          g.lineStyle(2, i % 2 === 0 ? 0x3b0a24 : 0x581c3a, 0.95 * fade);
+          g.lineBetween(cx, cy, ex, ey);
+          for (let k = 1; k <= 3; k++) {
+            const f = k / 4;
+            const tx = cx + Math.cos(a) * len * f;
+            const ty = cy + Math.sin(a) * len * f * 0.6;
+            g.lineStyle(1, 0x7f1d4e, 0.9 * fade);
+            g.lineBetween(tx, ty, tx + Math.cos(a + 1.2) * 3, ty + Math.sin(a + 1.2) * 2);
+          }
+        }
+        for (const [beatAt, color] of [
+          [0.3, 0xff47b6],
+          [0.55, 0xf43f5e],
+          [0.8, 0xfda4af],
+        ] as const) {
+          const p = (t - beatAt) / 0.2;
+          if (p < 0 || p > 1) continue;
+          g.lineStyle(2, color, (1 - p) * 0.9 * fade);
+          g.strokeEllipse(cx, cy - 2, (8 + 34 * p) * 2, (8 + 34 * p) * 1.1);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // Black circular "light" under the enemy: opens quickly, holds, then fades as the enemy finishes appearing.
+  private drawSpawnCircle(e: ActiveEnemy, t: number): void {
+    const g = e.spawnGfx;
+    if (!g?.active) return;
+    const radius = e.isBoss ? 20 : e.isElite ? 13 : 10;
+    const open = Math.min(1, t / 0.45);
+    const fade = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
+    const w = radius * 2 * open;
+    const h = radius * open;
+    const cx = e.sprite.x;
+    const cy = e.sprite.y + 4;
+    g.clear();
+    g.fillStyle(0x05030c, 0.85 * fade);
+    g.fillEllipse(cx, cy, w, h);
+    g.lineStyle(1, 0x8b5cf6, 0.9 * fade);
+    g.strokeEllipse(cx, cy, w, h);
+    g.lineStyle(1, 0x6c5bb3, 0.6 * fade);
+    g.strokeEllipse(cx, cy, w * 0.6, h * 0.6);
   }
 
   private updateDoorVisuals(): void {
@@ -3423,12 +3918,12 @@ export class GameScene extends Phaser.Scene {
     const item = this.playerState.inventory[this.playerState.activeSlot];
     const angle = isMobileMode()
       ? mobileInput.dpadActive || mobileInput.dpadDirX !== 0 || mobileInput.dpadDirY !== 0
-        ? mobileInput.dpadAngle
+        ? this.getMobileDpadAngle()
         : this.playerState.aimAngle
       : this.activeLocalActor?.inputType === 'phone' && this.activeLocalActor.phonePeerId
         ? phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId) ||
           phoneControllerHost.hasDpadDir(this.activeLocalActor.phonePeerId)
-          ? phoneControllerHost.getDpadAngle(this.activeLocalActor.phonePeerId)
+          ? this.getPhoneDpadAngle(this.activeLocalActor.phonePeerId)
           : this.playerState.aimAngle
         : (this.activeLocalActor ? this.activeLocalActor.inputType === 'gamepad' : inputSystem.controlType === 'gamepad')
           ? this.playerState.aimAngle
@@ -3743,6 +4238,40 @@ export class GameScene extends Phaser.Scene {
     this.useConsumable(this.playerState.activeSlot);
   }
 
+  // Touchscreen D-pad aim. With Auto-aim on, snaps to the nearest enemy or boss within 22.5 degrees of the
+  // pressed direction; keyboard, mouse and gamepad aim never go through here.
+  private getMobileDpadAngle(): number {
+    const base = mobileInput.dpadAngle;
+    if (!isMobileBuild() || !settingsSystem.current.autoAim) return base;
+    return this.snapAngleToNearestEnemy(base);
+  }
+
+  // A phone used as a local co-op controller carries its own Auto-aim setting; the snap is done here on the host.
+  private getPhoneDpadAngle(peerId: string): number {
+    const base = phoneControllerHost.getDpadAngle(peerId);
+    return phoneControllerHost.isAutoAim(peerId) ? this.snapAngleToNearestEnemy(base) : base;
+  }
+
+  private snapAngleToNearestEnemy(base: number): number {
+    const maxOffset = Math.PI / 8;
+    const px = this.playerSprite.x;
+    const py = this.playerSprite.y;
+    let bestAngle = base;
+    let bestDistSq = Infinity;
+    for (const e of this.activeEnemies) {
+      if (e.hp <= 0 || !e.sprite.active || !e.sprite.visible) continue;
+      const dx = e.sprite.x - px;
+      const dy = e.sprite.y - py;
+      const distSq = dx * dx + dy * dy;
+      if (distSq >= bestDistSq || distSq === 0) continue;
+      const toEnemy = Math.atan2(dy, dx);
+      if (Math.abs(Phaser.Math.Angle.Wrap(toEnemy - base)) > maxOffset + 1e-6) continue;
+      bestDistSq = distSq;
+      bestAngle = toEnemy;
+    }
+    return bestAngle;
+  }
+
   private getAimAngle(): number {
     const usePadAim = this.activeLocalActor
       ? this.activeLocalActor.inputType === 'gamepad'
@@ -3755,6 +4284,19 @@ export class GameScene extends Phaser.Scene {
       }
     }
     return this.playerState.aimAngle;
+  }
+
+  // The room's outer boundary: the room edge and the border ring of wall tiles (not interior walls, blocks or crates)
+  private isPointInExteriorWall(x: number, y: number): boolean {
+    const maxX = Math.max(154, this.roomWidthPx - 22);
+    const maxY = Math.max(154, this.roomHeightPx - 22);
+    if (x < 22 || x > maxX || y < 22 || y > maxY) return true;
+    for (const obj of this.wallGroup.getChildren()) {
+      const w = obj as Phaser.GameObjects.Rectangle;
+      const onBorder = w.x < 16 || w.x > this.roomWidthPx - 16 || w.y < 16 || w.y > this.roomHeightPx - 16;
+      if (onBorder && Math.abs(x - w.x) < 13 && Math.abs(y - w.y) < 13) return true;
+    }
+    return false;
   }
 
   private isPointInSolidWall(x: number, y: number): boolean {
@@ -4000,8 +4542,21 @@ export class GameScene extends Phaser.Scene {
         (s) => s !== null && s.category === 'weapon' && WEAPONS[s.id] && bladeStyles.has(WEAPONS[s.id].style)
       );
 
+      const room = this.currentRoom;
+      const hasClosedCrackedWall =
+        !room.secretRevealed &&
+        !room.anvilWall &&
+        Boolean(
+          room.connections.secretNorth ||
+            room.connections.secretSouth ||
+            room.connections.secretEast ||
+            room.connections.secretWest
+        );
+
       let grantedId: string;
-      if (hasDownedAlly) {
+      if (hasClosedCrackedWall) {
+        grantedId = 'star_bomb';
+      } else if (hasDownedAlly) {
         grantedId = 'revive_totem';
       } else if (this.playerState.hp <= 4) {
         grantedId = 'heartdew_potion';
@@ -4032,10 +4587,12 @@ export class GameScene extends Phaser.Scene {
       const aimAngle = this.getAimAngle();
       let destX = this.playerSprite.x;
       let destY = this.playerSprite.y;
+      // Blinking passes through interior walls, blocks and crates, but never the room's outer walls; it only lands on open floor
       for (let dist = 4; dist <= 68; dist += 4) {
         const cx = this.playerSprite.x + Math.cos(aimAngle) * dist;
         const cy = this.playerSprite.y + Math.sin(aimAngle) * dist;
-        if (this.isPointInSolidWall(cx, cy)) break;
+        if (this.isPointInExteriorWall(cx, cy)) break;
+        if (this.isPointInSolidWall(cx, cy)) continue;
         destX = cx;
         destY = cy;
       }
@@ -4571,13 +5128,28 @@ export class GameScene extends Phaser.Scene {
   }
 
   private isNearClosedSecretWall(x: number, y: number): boolean {
-    if (this.currentRoom.secretRevealed) return false;
+    if (this.currentRoom.secretRevealed || this.currentRoom.anvilWall) return false;
     return Boolean(
       (this.currentRoom.connections.secretNorth && y < 44) ||
         (this.currentRoom.connections.secretSouth && y > 132) ||
         (this.currentRoom.connections.secretWest && x < 44) ||
         (this.currentRoom.connections.secretEast && x > 132)
     );
+  }
+
+  // The reinforced door of the floor's anvil room opens for good once the floor boss is defeated.
+  // Returns true if a door was opened by this call.
+  private syncAnvilDoors(): boolean {
+    if (this.levelIndex === 6 || !this.floor.rooms[2]?.[5]?.bossDefeated) return false;
+    let opened = false;
+    for (const row of this.floor.rooms) {
+      for (const r of row) {
+        if (!r || !(r.anvilWall || r.type === 'anvil') || r.secretRevealed) continue;
+        r.secretRevealed = true;
+        opened = true;
+      }
+    }
+    return opened;
   }
 
   private tryOpenAdjacentSecretWall(x: number, y: number): boolean {
@@ -5537,6 +6109,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private damageEnemy(enemy: ActiveEnemy, dmg: number, knockbackAngle?: number): void {
+    if (enemy.spawnInMs && enemy.spawnInMs > 0) return;
     this.runFlags.hurtAnyEnemy = true;
     if (this.playerState.name === 'ADMIN' || net.localName === 'ADMIN') {
       dmg = Math.max(dmg, enemy.hp, 9999);
@@ -5674,6 +6247,9 @@ export class GameScene extends Phaser.Scene {
       this.currentRoom.bossDefeated = true;
       this.currentRoom.cleared = true;
       this.currentRoom.doorsLocked = false;
+      if (this.syncAnvilDoors()) {
+        this.ui.showToast('Stone grinds somewhere on the floor...', '#9ca3af');
+      }
       this.updateDoorVisuals();
       SoundSystem.playBossDead();
       SoundSystem.stopBossEvilLaughLoop();
@@ -5881,6 +6457,12 @@ export class GameScene extends Phaser.Scene {
       Phaser.Math.Distance.Between(px, py, 88, 84) < 32
     ) {
       this.triggerEventAltar();
+      return;
+    }
+
+    // 5a. Anvil (one use per anvil for the whole party)
+    if (this.specialObjs.anvil && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
+      this.useAnvil();
       return;
     }
 
@@ -6206,6 +6788,36 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // Fully restores the held item's durability. The anvil can only ever be used once, by one player.
+  private useAnvil(): void {
+    const room = this.currentRoom;
+    if (room.anvilUsed) {
+      this.ui.showToast('The anvil has already been used', '#9ca3af');
+      return;
+    }
+    const item = this.playerState.inventory[this.playerState.activeSlot];
+    if (!item) {
+      this.ui.showToast('Hold an item to repair it', '#ffe066');
+      return;
+    }
+    if (item.uses >= item.maxUses) {
+      this.ui.showToast(`${item.name} is already in perfect shape`, '#ffe066');
+      return;
+    }
+    item.uses = item.maxUses;
+    room.anvilUsed = true;
+    this.specialObjs.anvil?.setAlpha(0.45);
+    net.broadcastInteract({
+      peerId: this.playerState.id,
+      gx: room.gx,
+      gy: room.gy,
+      kind: 'anvil_use',
+    });
+    SoundSystem.playUnlock();
+    this.spawnParticles(88, 84, 0xffd275, 14);
+    this.ui.showToast(`${item.name} fully repaired!`, '#66ffd9');
+  }
+
   private triggerEventAltar(): void {
     this.markActorUsedEvent(this.currentRoom, this.playerState.id);
     const kind = this.currentRoom.eventKind ?? 'lore_stone';
@@ -6506,7 +7118,7 @@ export class GameScene extends Phaser.Scene {
   // fromBurn: the tick of a burn that started before the Titan Shroom; all other damage is ignored while giant
   private damagePlayer(rawDmg: number, fromBurn = false): void {
     if (this.playerState.name === 'ADMIN' || net.localName === 'ADMIN') return;
-    if (this.invulnMs > 0 || this.dodgeMs > 0 || this.playerState.downed) return;
+    if (this.invulnMs > 0 || this.roomEntryGraceMs > 0 || this.dodgeMs > 0 || this.playerState.downed) return;
     if (!fromBurn && StatusEffectManager.has(this.playerState.statusEffects, 'giant')) return;
 
     const coreIdx = hasArtifact(this.playerState.inventory, 'everheart_core');
@@ -6543,7 +7155,8 @@ export class GameScene extends Phaser.Scene {
     this.playerState.hp = Math.max(0, this.playerState.hp - dmg);
     this.invulnMs = 750;
     this.playerHitFlashMs = 120;
-    SoundSystem.playPlayerHurt();
+    if (this.playerState.paletteId === 'chicken_man') SoundSystem.playSqueak();
+    else SoundSystem.playPlayerHurt();
     this.cameras.main.shake(130, 0.015);
     this.playerSprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
 
@@ -6975,6 +7588,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    this.roomEntryGraceMs = Math.max(0, this.roomEntryGraceMs - delta);
     phoneControllerHost.uiForwarding = this.paused || this.ui.isOverlayOpen();
     phoneControllerHost.uiForwardPause = false;
     mobileInput.gameplayActive =
@@ -7160,8 +7774,32 @@ export class GameScene extends Phaser.Scene {
     this.checkDoorTransitions();
     this.updateFireflies(delta);
     this.updateFloorWeather(delta);
+    this.updateCapes(delta);
     this.syncMultiplayer(delta);
     this.pushUIUpdate();
+  }
+
+  private updateCapes(delta: number): void {
+    const sprites: Phaser.GameObjects.Sprite[] = [];
+    if (localCoopSession.active && this.localPlayers.length > 0) {
+      for (const lp of this.localPlayers) sprites.push(lp.sprite);
+    } else if (this.playerSprite) {
+      sprites.push(this.playerSprite);
+    }
+    for (const vis of this.remoteSprites.values()) sprites.push(vis.sprite);
+    this.capes.update(sprites, delta);
+    this.flames.update(sprites);
+
+    // The Flames skin also throws off embers like a burning player does
+    this.flamesFxMs += delta;
+    if (this.flamesFxMs >= 160) {
+      this.flamesFxMs = 0;
+      for (const sprite of sprites) {
+        if (sprite.active && sprite.visible && sprite.texture.key === 'player_flames' && sprite.frame.name !== '5') {
+          this.spawnFireParticles(sprite.x, sprite.y - 3, 1);
+        }
+      }
+    }
   }
 
   private updateSinglePlayerTick(time: number, delta: number): void {
@@ -7280,7 +7918,14 @@ export class GameScene extends Phaser.Scene {
     if (this.playerHitFlashMs <= 0 && this.playerSprite.active) {
       const isWindSlowed = !this.playerState.downed && this.playerWindSlowMs > 0;
       const isSlimeSlowed = !this.playerState.downed && StatusEffectManager.has(this.playerState.statusEffects, 'sluggish');
-      if (isWindSlowed) {
+      const isBurning = !this.playerState.downed && StatusEffectManager.has(this.playerState.statusEffects, 'burning');
+      if (isBurning) {
+        if (this.playerSprite.tintTopLeft !== BURNING_TINT || this.playerSprite.tintMode !== Phaser.TintModes.MULTIPLY) {
+          this.playerSprite.setTint(BURNING_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
+        }
+        this.playerSlowTinted = false;
+        this.playerWindSlowTinted = false;
+      } else if (isWindSlowed) {
         if (!this.playerWindSlowTinted || this.playerSprite.tintMode !== Phaser.TintModes.MULTIPLY) {
           this.playerSprite.setTint(0x7dd3fc).setTintMode(Phaser.TintModes.MULTIPLY);
           this.playerWindSlowTinted = true;
@@ -8044,11 +8689,11 @@ export class GameScene extends Phaser.Scene {
 
     const angle = isMobileMode()
       ? mobileInput.dpadDirX !== 0 || mobileInput.dpadDirY !== 0
-        ? mobileInput.dpadAngle
+        ? this.getMobileDpadAngle()
         : this.playerState.aimAngle
       : this.activeLocalActor?.inputType === 'phone' && this.activeLocalActor.phonePeerId
         ? phoneControllerHost.hasDpadDir(this.activeLocalActor.phonePeerId)
-          ? phoneControllerHost.getDpadAngle(this.activeLocalActor.phonePeerId)
+          ? this.getPhoneDpadAngle(this.activeLocalActor.phonePeerId)
           : this.playerState.aimAngle
         : this.getAimAngle();
     this.playerState.aimAngle = angle;
@@ -8154,7 +8799,7 @@ export class GameScene extends Phaser.Scene {
       }
     } else {
       this.beamDamageTickMs = 120;
-      if (!this.currentRoom.secretRevealed) {
+      if (!this.currentRoom.secretRevealed && !this.currentRoom.anvilWall) {
         const midX = this.roomWidthPx / 2;
         const midY = this.roomHeightPx / 2;
         const hitSecretNorth =
@@ -8384,11 +9029,11 @@ export class GameScene extends Phaser.Scene {
 
     const angle = isMobileMode()
       ? mobileInput.dpadDirX !== 0 || mobileInput.dpadDirY !== 0
-        ? mobileInput.dpadAngle
+        ? this.getMobileDpadAngle()
         : this.playerState.aimAngle
       : this.activeLocalActor?.inputType === 'phone' && this.activeLocalActor.phonePeerId
         ? phoneControllerHost.hasDpadDir(this.activeLocalActor.phonePeerId)
-          ? phoneControllerHost.getDpadAngle(this.activeLocalActor.phonePeerId)
+          ? this.getPhoneDpadAngle(this.activeLocalActor.phonePeerId)
           : this.playerState.aimAngle
         : this.getAimAngle();
     this.playerState.aimAngle = angle;
@@ -8854,7 +9499,7 @@ export class GameScene extends Phaser.Scene {
     const targetY = Phaser.Math.Clamp(ownerY + 6, 22, Math.max(22, this.roomHeightPx - 22));
 
     const style = pet.def.moveStyle;
-    const isGroundPet = style === 'cat' || style === 'dog' || style === 'hop';
+    const isGroundPet = style === 'cat' || style === 'dog' || style === 'hop' || style === 'crawl' || style === 'slither';
     let safeTargetX = targetX;
     let safeTargetY = targetY;
     let hasSafeTarget = true;
@@ -8867,14 +9512,12 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    const distToOwner = Phaser.Math.Distance.Between(pet.x, pet.y, ownerX, ownerY);
-    if (distToOwner > 170 && (!isGroundPet || hasSafeTarget)) {
-      pet.x = safeTargetX;
-      pet.y = safeTargetY;
-    }
+    // Pets never teleport to a distant owner; they are only placed beside the owner when the room is entered or
+    // the owner respawns (see spawnOrResetPlayerPet and the remote-owner jump check in updatePets).
 
     const dist = Phaser.Math.Distance.Between(pet.x, pet.y, safeTargetX, safeTargetY);
     let frame = 0;
+    let visualYOffset = 0;
 
     if (style === 'bird') {
       const onFloor = this.isPetOverFloor(pet.x, pet.y);
@@ -8944,13 +9587,13 @@ export class GameScene extends Phaser.Scene {
         frame = 0;
       }
     } else {
-      // 'cat' (brisk) or 'dog' (slightly slower) ground pathfinding
+      // 'cat' (brisk), 'dog' (slightly slower), 'crawl' (turtle) or 'slither' (snake) ground pathfinding
       if (dist > 10 && hasSafeTarget) {
         const waypoint = this.getSkeletonPathWaypoint(pet.x, pet.y, safeTargetX, safeTargetY, true);
         const wDist = Phaser.Math.Distance.Between(pet.x, pet.y, waypoint.x, waypoint.y);
         if (wDist > 1) {
           const angle = Phaser.Math.Angle.Between(pet.x, pet.y, waypoint.x, waypoint.y);
-          const spd = Math.min(pet.def.speed, 32 + dist * 1.6);
+          const spd = style === 'crawl' ? pet.def.speed : Math.min(pet.def.speed, 32 + dist * 1.6);
           const step = Math.min(wDist, spd * dt);
           pet.x += Math.cos(angle) * step;
           pet.y += Math.sin(angle) * step;
@@ -8958,10 +9601,16 @@ export class GameScene extends Phaser.Scene {
             pet.facingLeft = Math.cos(angle) < 0;
           }
         }
-        const strideMs = style === 'cat' ? 120 : 155;
+        const strideMs = style === 'cat' ? 120 : style === 'crawl' ? 700 : style === 'slither' ? 170 : 155;
         pet.animTimerMs += delta;
-        frame = Math.floor(pet.animTimerMs / strideMs) % 2 === 0 ? 1 : 2;
-        pet.z = Math.abs(Math.sin(time * (style === 'cat' ? 0.016 : 0.012))) * 1.4;
+        if (style === 'slither') {
+          frame = Math.floor(pet.animTimerMs / strideMs) % 3;
+          pet.z = 0;
+          visualYOffset = Math.sin(time * 0.014) * 1.2;
+        } else {
+          frame = Math.floor(pet.animTimerMs / strideMs) % 2 === 0 ? 1 : 2;
+          pet.z = style === 'crawl' ? 0 : Math.abs(Math.sin(time * (style === 'cat' ? 0.016 : 0.012))) * 1.4;
+        }
       } else {
         pet.z = 0;
         frame = 0;
@@ -8970,7 +9619,7 @@ export class GameScene extends Phaser.Scene {
 
     pet.sprite.setFrame(frame);
     pet.sprite.setFlipX(pet.facingLeft);
-    pet.sprite.setPosition(pet.x, pet.y - pet.z);
+    pet.sprite.setPosition(pet.x, pet.y - pet.z + visualYOffset);
     pet.sprite.setDepth(pet.z > 3 ? 11 : 6 + (pet.y + 4) / 1000);
 
     const shadowScale = Math.max(0.55, 1 - pet.z * 0.045);
@@ -9011,12 +9660,19 @@ export class GameScene extends Phaser.Scene {
         if (rp) this.destroyPet(rp);
         rp = this.createActivePet(petDef, rState.x, rState.y);
         this.remotePets.set(peerId, rp);
-      } else if (Phaser.Math.Distance.Between(rp.x, rp.y, rState.x, rState.y) > 48) {
+      } else if (
+        rp.lastOwnerX !== undefined &&
+        rp.lastOwnerY !== undefined &&
+        Phaser.Math.Distance.Between(rp.lastOwnerX, rp.lastOwnerY, rState.x, rState.y) > 64
+      ) {
+        // The owner jumped in a single update (respawn), so the pet goes with them
         rp.x = rState.x;
         rp.y = rState.y;
         rp.sprite.setPosition(rp.x, rp.y - rp.z);
         rp.shadow.setPosition(rp.x, rp.y + 5);
       }
+      rp.lastOwnerX = rState.x;
+      rp.lastOwnerY = rState.y;
       rp.sprite.setVisible(true);
       rp.shadow.setVisible(true);
       this.updateSinglePet(rp, rState.x, rState.y, rState.flipX, time, delta);
@@ -9368,6 +10024,10 @@ export class GameScene extends Phaser.Scene {
       const nowPerf = performance.now();
       for (const e of this.activeEnemies) {
         if (!e.sprite.active) continue;
+        if (e.spawnInMs && e.spawnInMs > 0) {
+          this.updateEnemySpawnIn(e, delta);
+          continue;
+        }
         e.sprite.setVelocity(0, 0);
         e.sprite.setFrame(Math.floor(time / 280) % 2);
         e.sprite.setDepth(6 + (e.sprite.y + 4) / 1000);
@@ -9455,6 +10115,10 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
 
+      if (e.spawnInMs && e.spawnInMs > 0) {
+        this.updateEnemySpawnIn(e, delta);
+        continue;
+      }
       if (e.burningMs > 0) {
         e.burningMs -= delta;
         e.burnFxMs += delta;
@@ -12022,7 +12686,7 @@ export class GameScene extends Phaser.Scene {
       let anyHit = false;
       if (localCoopSession.active && this.localPlayers.length > 0) {
         for (const lp of this.localPlayers) {
-          if (lp.state.downed) continue;
+          if (lp.state.downed || this.roomEntryGraceMs > 0) continue;
           if (Phaser.Math.Distance.Between(lp.sprite.x, lp.sprite.y, h.x, h.y) < h.radius) {
             const existingBurn = lp.state.statusEffects.find((e) => e.id === 'burning');
             if (StatusEffectManager.has(lp.state.statusEffects, 'giant')) {
@@ -12038,7 +12702,11 @@ export class GameScene extends Phaser.Scene {
             }
           }
         }
-      } else if (!this.playerState.downed && Phaser.Math.Distance.Between(px, py, h.x, h.y) < h.radius) {
+      } else if (
+        !this.playerState.downed &&
+        this.roomEntryGraceMs <= 0 &&
+        Phaser.Math.Distance.Between(px, py, h.x, h.y) < h.radius
+      ) {
         // Reset burning to 3 seconds every time player touches lava/hazard
         const existingBurn = this.playerState.statusEffects.find((e) => e.id === 'burning');
         if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) {
@@ -12059,8 +12727,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     for (const s of this.spikeTraps) {
+      const gracePassed = this.roomEntryGraceMs <= 0;
       const onGrateLocal =
-        localCoopSession.active && this.localPlayers.length > 0
+        gracePassed && localCoopSession.active && this.localPlayers.length > 0
           ? this.localPlayers.filter(
               (lp) =>
                 !lp.state.downed &&
@@ -12069,6 +12738,7 @@ export class GameScene extends Phaser.Scene {
             )
           : [];
       const onGrateSingle =
+        gracePassed &&
         !localCoopSession.active &&
         !this.playerState.downed &&
         this.dodgeMs <= 0 &&
@@ -12078,7 +12748,8 @@ export class GameScene extends Phaser.Scene {
       const stabPlayersOnGrate = (pinDuration: number) => {
         const pinAndStab = () => {
           if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) return;
-          this.spikePinnedMs = Math.max(this.spikePinnedMs, pinDuration);
+          // Stuck only briefly; the spikes themselves stay out for their full duration
+          this.spikePinnedMs = Math.max(this.spikePinnedMs, Math.min(pinDuration, SPIKE_PIN_MS));
           this.dodgeMs = 0;
           this.damagePlayer(1);
         };
@@ -13260,6 +13931,8 @@ export class GameScene extends Phaser.Scene {
           vis.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
         } else if (!st.downed && StatusEffectManager.has(st.statusEffects, 'sluggish')) {
           vis.sprite.setTint(0x55ff88).setTintMode(Phaser.TintModes.MULTIPLY);
+        } else if (!st.downed && st.statusEffects.some((e) => e.id === 'burning' && e.remainingMs > 0)) {
+          vis.sprite.setTint(BURNING_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
         } else if (vis.sprite.isTinted) {
           vis.sprite.clearTint();
         }
@@ -13480,6 +14153,9 @@ export class GameScene extends Phaser.Scene {
       if (localCoopSession.active) {
         return '[PROHIBITED] Fountain already used';
       }
+    }
+    if (this.specialObjs.anvil && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
+      return this.currentRoom.anvilUsed ? '[PROHIBITED] Anvil already used' : '[E] Repair held item at Anvil';
     }
     if (this.specialObjs.altar && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
       if (!this.hasActorUsedEvent(this.currentRoom, resolvedActorId)) {

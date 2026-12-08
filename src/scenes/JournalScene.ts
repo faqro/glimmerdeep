@@ -8,7 +8,7 @@ import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import { ItemRarity } from '../types/game';
-import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { addScreenBackdrop, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 type JournalCategory = 'enemies' | 'bosses' | 'items';
 
@@ -65,7 +65,7 @@ export class JournalScene extends Phaser.Scene {
     this.mobileTabIdx = 0;
     this.mobileNavIdx = 0;
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
+    addScreenBackdrop(this, 0x0e0c21);
 
     addPixelText(this, 16, 16, 'LORE JOURNAL', 16, 0xf49ac1, 0, 0.5);
     this.countTxt = addPixelText(this, 344, 16, '', 8, 0x66ffd9, 1, 0.5);

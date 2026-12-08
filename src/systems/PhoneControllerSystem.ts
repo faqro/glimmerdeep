@@ -15,6 +15,8 @@ export interface PhoneStatePacket {
   dx: number;
   dy: number;
   ang: number;
+  // The phone's own Auto-aim setting; the host does the snapping because it knows where the enemies are.
+  aa: boolean;
 }
 
 export type PhoneButtonKind = 'attack' | 'dodge' | 'interact' | 'drop' | 'map' | 'pause' | 'slot' | 'nav';
@@ -73,6 +75,7 @@ interface RemotePhoneState {
   dpadDirX: number;
   dpadDirY: number;
   dpadAngle: number;
+  autoAim: boolean;
   attackQueued: boolean;
   dodgeQueued: boolean;
   interactQueued: boolean;
@@ -237,6 +240,7 @@ class PhoneControllerHost {
         dpadDirX: 0,
         dpadDirY: 0,
         dpadAngle: 0,
+        autoAim: false,
         attackQueued: false,
         dodgeQueued: false,
         interactQueued: false,
@@ -265,6 +269,7 @@ class PhoneControllerHost {
       p.dpadDirX = typeof data.dx === 'number' ? data.dx : 0;
       p.dpadDirY = typeof data.dy === 'number' ? data.dy : 0;
       p.dpadAngle = typeof data.ang === 'number' ? data.ang : p.dpadAngle;
+      p.autoAim = Boolean(data.aa);
     });
 
     btnAct.onMessage((data, ctx) => {
@@ -359,6 +364,10 @@ class PhoneControllerHost {
 
   public getDpadAngle(peerId: string): number {
     return this.phones.get(peerId)?.dpadAngle ?? 0;
+  }
+
+  public isAutoAim(peerId: string): boolean {
+    return this.phones.get(peerId)?.autoAim ?? false;
   }
 
   public hasDpadDir(peerId: string): boolean {

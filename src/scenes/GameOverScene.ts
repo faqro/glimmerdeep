@@ -8,7 +8,7 @@ import { isMobileMode, NavDir, VirtualButton } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
 import { phoneControllerHost } from '../systems/PhoneControllerSystem';
-import { getMenuViewportWidth, setupMenuViewport } from '../utils/TvLayout';
+import { addScreenBackdrop, setupMenuViewport } from '../utils/TvLayout';
 
 export interface GameOverData {
   victory: boolean;
@@ -53,7 +53,7 @@ export class GameOverScene extends Phaser.Scene {
     // On KaiOS the 360x270 design is shown unscaled around its centre, so the backdrop only needs to be oversized
     // and the 270px panel/buttons are narrowed to fit the 240px screen.
     if (kos) this.add.rectangle(180, 135, 480, 480, 0x0b0917);
-    else this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0b0917);
+    else addScreenBackdrop(this, 0x0b0917);
     const glow = this.add
       .image(180, 90, 'glow_soft')
       .setScale(3.5)

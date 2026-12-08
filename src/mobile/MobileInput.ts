@@ -41,15 +41,27 @@ export function isMobileBuild(): boolean {
   return false;
 }
 
-// True when the DOM touch shell (on-screen sticks, buttons and HUD) is active.
+// True in Handheld Mode (the `mobileControls` setting): the portrait DOM touch shell with its own HUD is active.
 export function usesTouchShell(): boolean {
   return isMobileBuild() && settingsSystem.current.mobileControls;
 }
 
+// True when Handheld Mode is off and the on-screen sticks and buttons are floated over the landscape game
+// because the screen was touched during gameplay (and no keyboard or gamepad has been used since).
+export function isTouchOverlayActive(): boolean {
+  return (
+    isMobileBuild() &&
+    !settingsSystem.current.mobileControls &&
+    mobileInput.touchDetected &&
+    mobileInput.gameSceneActive
+  );
+}
+
 // True when gameplay and menu input come from the shared virtual-input state rather than the keyboard,
-// mouse and gamepad: the touch shell, or the KaiOS keypad (which has no touch shell and keeps the Phaser HUD).
+// mouse and gamepad: the touch shell, the floating touch overlay, or the KaiOS keypad (which has no touch
+// shell and keeps the Phaser HUD).
 export function isMobileMode(): boolean {
-  return usesTouchShell() || isKaiOsBuild();
+  return usesTouchShell() || isTouchOverlayActive() || isKaiOsBuild();
 }
 
 class MobileInputState {
@@ -62,8 +74,11 @@ class MobileInputState {
   public dpadDirY = 0;
 
   // Set by GameScene so the KaiOS keypad knows whether OK means "attack" or "select".
-  public gameSceneActive = false;
   public gameplayActive = false;
+
+  private _gameSceneActive = false;
+  private _touchDetected = false;
+  private overlayListeners = new Set<() => void>();
 
   private dodgeQueued = false;
   private attackQueued = false;
@@ -87,6 +102,46 @@ class MobileInputState {
     shards: 0,
     statusEffects: [],
   };
+
+  public get gameSceneActive(): boolean {
+    return this._gameSceneActive;
+  }
+
+  public set gameSceneActive(active: boolean) {
+    this.setOverlayInputs(active, this._touchDetected);
+  }
+
+  // True once the touchscreen was used and no keyboard or gamepad input has happened since.
+  public get touchDetected(): boolean {
+    return this._touchDetected;
+  }
+
+  public setTouchDetected(detected: boolean): void {
+    this.setOverlayInputs(this._gameSceneActive, detected);
+  }
+
+  // Fires whenever the inputs that decide the floating touch overlay's visibility change.
+  public onTouchOverlayChange(cb: () => void): () => void {
+    this.overlayListeners.add(cb);
+    return () => {
+      this.overlayListeners.delete(cb);
+    };
+  }
+
+  private setOverlayInputs(gameSceneActive: boolean, touchDetected: boolean): void {
+    if (this._gameSceneActive === gameSceneActive && this._touchDetected === touchDetected) return;
+    const wasActive = isTouchOverlayActive();
+    this._gameSceneActive = gameSceneActive;
+    this._touchDetected = touchDetected;
+    if (wasActive && !isTouchOverlayActive()) {
+      // Release anything held on the hidden controls so the player doesn't keep moving or attacking.
+      this.setMove(0, 0);
+      this.setDpad(false, 0, 0);
+    }
+    for (const cb of this.overlayListeners) {
+      cb();
+    }
+  }
 
   public setMove(x: number, y: number): void {
     this.moveX = x;

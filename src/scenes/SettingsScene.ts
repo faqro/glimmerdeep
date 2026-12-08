@@ -14,6 +14,7 @@ import { settingsSystem } from '../systems/SettingsSystem';
 import { isDesktopBuild, isIapBuild, isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
 import { isFullscreenOptionAvailable } from '../utils/FullscreenSupport';
 import { addScreenBackdrop, getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { sanitizeUsername } from '../utils/Username';
 
 type SettingsTab = 'game' | 'audio' | 'gamepad' | 'keyboard';
 
@@ -219,14 +220,17 @@ export class SettingsScene extends Phaser.Scene {
     };
     const onPointerDown = (pointer: Phaser.Input.Pointer) => {
       if (this.creditsOverlay.visible || this.maxScrollY <= 0) return;
-      if (pointer.x >= 326 && pointer.x <= 346 && pointer.y >= this.scrollViewTop && pointer.y <= this.scrollViewTop + this.scrollViewH) {
+      // World coordinates: Handheld Mode centres the 360x270 design inside a taller canvas.
+      const px = pointer.worldX;
+      const py = pointer.worldY;
+      if (px >= 326 && px <= 346 && py >= this.scrollViewTop && py <= this.scrollViewTop + this.scrollViewH) {
         this.scrollbarDragging = true;
-        this.scrollToPointerY(pointer.y);
+        this.scrollToPointerY(py);
         return;
       }
-      if (pointer.x >= 20 && pointer.x <= 326 && pointer.y >= this.scrollViewTop && pointer.y <= this.scrollViewTop + this.scrollViewH) {
+      if (px >= 20 && px <= 326 && py >= this.scrollViewTop && py <= this.scrollViewTop + this.scrollViewH) {
         this.swipeActive = true;
-        this.swipeStartY = pointer.y;
+        this.swipeStartY = py;
         this.swipeStartScrollY = this.scrollY;
         this.swipeMoved = false;
       }
@@ -234,11 +238,11 @@ export class SettingsScene extends Phaser.Scene {
     const onPointerMove = (pointer: Phaser.Input.Pointer) => {
       if (this.creditsOverlay.visible || this.maxScrollY <= 0) return;
       if (this.scrollbarDragging && pointer.isDown) {
-        this.scrollToPointerY(pointer.y);
+        this.scrollToPointerY(pointer.worldY);
         return;
       }
       if (this.swipeActive && pointer.isDown) {
-        const dy = pointer.y - this.swipeStartY;
+        const dy = pointer.worldY - this.swipeStartY;
         if (Math.abs(dy) > 5) {
           this.swipeMoved = true;
         }
@@ -550,15 +554,27 @@ export class SettingsScene extends Phaser.Scene {
       const lblTxt = addPixelText(this, lblX, y, def.label, 8, 0xffffff, 0, 0.5);
       const valTxt = addPixelText(this, valX, y, def.getValue(), 8, 0x66ffd9, 1, 0.5);
 
-      bg.setInteractive({ useHandCursor: true }).on('pointerup', (pointer: Phaser.Input.Pointer) => {
-        if (this.swipeMoved || this.scrollbarDragging) return;
-        if (scrollable && (pointer.y < viewTop || pointer.y > viewTop + viewH)) return;
-        this.focusArea = 'list';
-        this.listFocusIdx = idx;
-        def.onChange(1);
-        this.refreshOptionValues();
-        this.refreshFocus();
-      });
+      // A row only reacts to a press that started on it, so the click that opened this scene (or switched
+      // tabs) can't carry over as a release onto whatever option is under the pointer.
+      let pressed = false;
+      bg.setInteractive({ useHandCursor: true })
+        .on('pointerdown', () => {
+          pressed = true;
+        })
+        .on('pointerout', () => {
+          pressed = false;
+        })
+        .on('pointerup', (pointer: Phaser.Input.Pointer) => {
+          if (!pressed) return;
+          pressed = false;
+          if (this.swipeMoved || this.scrollbarDragging) return;
+          if (scrollable && (pointer.worldY < viewTop || pointer.worldY > viewTop + viewH)) return;
+          this.focusArea = 'list';
+          this.listFocusIdx = idx;
+          def.onChange(1);
+          this.refreshOptionValues();
+          this.refreshFocus();
+        });
 
       def.bg = bg;
       def.lblTxt = lblTxt;
@@ -736,7 +752,7 @@ export class SettingsScene extends Phaser.Scene {
       ...(isMobileBuild()
         ? [
             {
-              label: 'MOBILE CONTROLS',
+              label: 'HANDHELD MODE',
               getValue: () => (settingsSystem.current.mobileControls ? 'ON' : 'OFF'),
               onChange: () => {
                 SoundSystem.playSwing();
@@ -744,6 +760,18 @@ export class SettingsScene extends Phaser.Scene {
                   mobileControls: !settingsSystem.current.mobileControls,
                 });
                 syncMobileShellControlsState(this.scale);
+                // The container changes shape once the orientation lock settles, so lay the scene out again then.
+                this.time.delayedCall(500, () => {
+                  if (this.scene.isActive('SettingsScene')) this.scene.restart();
+                });
+              },
+            } satisfies SettingOptionRow,
+            {
+              label: 'AUTO-AIM',
+              getValue: () => (settingsSystem.current.autoAim ? 'ON' : 'OFF'),
+              onChange: () => {
+                SoundSystem.playSwing();
+                settingsSystem.update({ autoAim: !settingsSystem.current.autoAim });
               },
             } satisfies SettingOptionRow,
           ]
@@ -798,7 +826,7 @@ export class SettingsScene extends Phaser.Scene {
     } else {
       try {
         const saved = localStorage.getItem('glimmerdeep_username');
-        if (saved && saved.trim().length > 0) name = saved.trim().slice(0, 12);
+        if (saved && saved.trim().length > 0) name = sanitizeUsername(saved.slice(0, 12));
       } catch {
         // ignore storage access errors
       }

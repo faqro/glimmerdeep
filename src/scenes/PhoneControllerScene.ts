@@ -7,6 +7,7 @@ import {
   setControllerBannerStatus,
 } from '../mobile/MobileShell';
 import { net } from '../systems/MultiplayerSystem';
+import { settingsSystem } from '../systems/SettingsSystem';
 import { phoneControllerClient, PhoneHudPacket } from '../systems/PhoneControllerSystem';
 
 export class PhoneControllerScene extends Phaser.Scene {
@@ -219,6 +220,7 @@ export class PhoneControllerScene extends Phaser.Scene {
       dx: mobileInput.dpadDirX,
       dy: mobileInput.dpadDirY,
       ang: Math.round(mobileInput.dpadAngle * 1000) / 1000,
+      aa: settingsSystem.current.autoAim,
     };
 
     const json = JSON.stringify(pkt);

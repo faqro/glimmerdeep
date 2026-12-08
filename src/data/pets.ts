@@ -1,8 +1,8 @@
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { isPetUnlocked } from '../kaios/KaiOsProgress';
 
-export type PetMoveStyle = 'cat' | 'dog' | 'bird' | 'hop' | 'float';
-export type PetCategory = 'cat' | 'dog' | 'bird' | 'special';
+export type PetMoveStyle = 'cat' | 'dog' | 'bird' | 'hop' | 'float' | 'crawl' | 'slither';
+export type PetCategory = 'cat' | 'dog' | 'bird' | 'special' | 'rabbit' | 'reptile';
 
 export interface PetDef {
   id: string;
@@ -316,6 +316,68 @@ export const ALL_PETS: PetDef[] = [
     accentColor: 0xffffff,
     eyeColor: '#100d24',
     speed: 72,
+  },
+  // Rabbits (hop along behind their owner)
+  {
+    id: 'snow_bunny',
+    name: 'Snow Bunny',
+    category: 'rabbit',
+    moveStyle: 'hop',
+    description: 'Fluffy white bunny with rosy ears and a cotton tail.',
+    primaryColor: 0xf8fafc,
+    secondaryColor: 0xf9a8d4,
+    accentColor: 0xe2e8f0,
+    eyeColor: '#be123c',
+    speed: 82,
+  },
+  {
+    id: 'cocoa_bunny',
+    name: 'Cocoa Bunny',
+    category: 'rabbit',
+    moveStyle: 'hop',
+    description: 'Cheerful brown rabbit with a white belly and tail.',
+    primaryColor: 0x92603a,
+    secondaryColor: 0xf5e6d3,
+    accentColor: 0x6b4226,
+    eyeColor: '#100d24',
+    speed: 84,
+  },
+  {
+    id: 'lop_bunny',
+    name: 'Lop Bunny',
+    category: 'rabbit',
+    moveStyle: 'hop',
+    description: 'Sleepy grey lop with floppy ears that bounce as it hops.',
+    primaryColor: 0x9ca3af,
+    secondaryColor: 0xf3e8e1,
+    accentColor: 0x6b7280,
+    eyeColor: '#100d24',
+    speed: 80,
+  },
+  // Reptiles
+  {
+    id: 'sleepy_turtle',
+    name: 'Sleepy Turtle',
+    category: 'reptile',
+    moveStyle: 'crawl',
+    description: 'Moves incredibly slowly. It will get there eventually.',
+    primaryColor: 0x3f8f4f,
+    secondaryColor: 0xa3c46b,
+    accentColor: 0x2d5a3a,
+    eyeColor: '#100d24',
+    speed: 11,
+  },
+  {
+    id: 'garden_snake',
+    name: 'Garden Snake',
+    category: 'reptile',
+    moveStyle: 'slither',
+    description: 'Slithers across the floor in lazy S-curves.',
+    primaryColor: 0x65a30d,
+    secondaryColor: 0xfde68a,
+    accentColor: 0x3f6212,
+    eyeColor: '#fde047',
+    speed: 70,
   },
 ];
 

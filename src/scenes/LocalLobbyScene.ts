@@ -10,7 +10,7 @@ import { phoneControllerHost } from '../systems/PhoneControllerSystem';
 import { settingsSystem } from '../systems/SettingsSystem';
 import { steamSystem } from '../systems/SteamSystem';
 import { getDailySeed } from '../utils/SeededGenerator';
-import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { addScreenBackdrop, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 import { AVATAR_STORAGE_KEY } from './SkinScene';
 
 interface SlotUI {
@@ -102,7 +102,7 @@ export class LocalLobbyScene extends Phaser.Scene {
       phoneControllerHost.stop();
     }
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
+    addScreenBackdrop(this, 0x0e0c21);
 
     addPixelText(this, 180, 20, 'LOCAL CO-OP', 16, 0xf49ac1, 0.5, 0.5);
     addPixelText(

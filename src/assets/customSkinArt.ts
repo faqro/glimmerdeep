@@ -1,0 +1,248 @@
+import type { CustomSkinId } from '../data/palettes';
+
+// Hand-authored art for the newer DLC skins. Every frame is 16x24 and is assembled from:
+//  - head: 12 rows (hat/hair rows 0-5, face rows 6-11), drawn starting at the character's top (y)
+//  - body: 6 rows; the squashed dodge frame drops row 3
+//  - feet: two boots drawn under the body, swinging with the walk cycle
+// '.' is transparent, 'o' is the shared dark outline.
+export interface CustomSkinArt {
+  head: string[];
+  body: string[];
+  pal: Record<string, string>;
+  foot: string;
+  footW?: number;
+  footL?: number; // left boot x (default 4)
+  footR?: number; // right boot x (default 9)
+  downedBody: string;
+  downedSkin: string;
+}
+
+const O = '#100d24';
+
+export const CUSTOM_SKINS: Record<CustomSkinId, CustomSkinArt> = {
+  raider: {
+    pal: { o: O, H: '#c2a173', h: '#8f7048', f: '#3a2c1e', V: '#22d3ee', v: '#0e7490', T: '#d9b98a', t: '#a07e4c', B: '#3b2f22', L: '#67e8f9', M: '#64748b' },
+    head: [
+      '................',
+      '......oooo......',
+      '.....oHHHHo.....',
+      '....oHHHHHHo....',
+      '...oHHHHHHHHo...',
+      '...oHhHHHHhHo...',
+      '...oHHffffHHo...',
+      '...oHfVVVVfHo...',
+      '...oHffvvffHo...',
+      '...oHHffffHHo...',
+      '....oHHHHHHo....',
+      '.....oooooo.....',
+    ],
+    body: [
+      '...oMTTTTTTMo...',
+      '...oTTTLLTTTo...',
+      '...oTttTTttTo...',
+      '...oBBBMMBBBo...',
+      '...oTTTTTTTTo...',
+      '...otttttttto...',
+    ],
+    foot: '#3b2f22',
+    downedBody: '#d9b98a',
+    downedSkin: '#c2a173',
+  },
+  nyarlathotep: {
+    pal: { o: O, K: '#0b0714', P: '#3b1a5a', O: '#ff8c1a' },
+    head: [
+      '.o....o..o....o.',
+      '.oo..oPooPo..oo.',
+      '..oo.oPPPPo.oo..',
+      '...ooPPPPPPoo...',
+      '....oPPPPPPo....',
+      '....oPPPPPPo....',
+      '....oKKOOKKo....',
+      '....oKOKKOKo....',
+      '....oKKKKKKo....',
+      '....oKPKKPKo....',
+      '....oKKKKKKo....',
+      '.....oooooo.....',
+    ],
+    body: [
+      '...oKPKKKKPKo...',
+      '...oKKKOOKKKo...',
+      '...oKKKOOKKKo...',
+      '...oKPKKKKPKo...',
+      '...oKKKKKKKKo...',
+      '...oPKPKKPKPo...',
+    ],
+    foot: '#2a0f45',
+    downedBody: '#0b0714',
+    downedSkin: '#3b1a5a',
+  },
+  emperor: {
+    pal: { o: O, W: '#f8fafc', w: '#cbd5e1', G: '#fbbf24', g: '#b45309', C: '#67e8f9', D: '#1e293b' },
+    head: [
+      '.......GG.......',
+      '......oGGo......',
+      '.....oWWWWo.....',
+      '....oWWWWWWo....',
+      '....oWwWWWWo....',
+      '...oGGGGGGGGo...',
+      '....oooooooo....',
+      '....oDDDDDDo....',
+      '....oDCDDCDo....',
+      '....oDCDDCDo....',
+      '....oWWWWWWo....',
+      '....oooooooo....',
+    ],
+    body: [
+      '...oGWWWWWWGo...',
+      '...oWWWGGWWWo...',
+      '...oWWGCCGWWo...',
+      '...oGGGGGGGGo...',
+      '...oWWWWWWWWo...',
+      '...owwwwwwwwo...',
+    ],
+    foot: '#e2e8f0',
+    downedBody: '#f8fafc',
+    downedSkin: '#cbd5e1',
+  },
+  chicken_man: {
+    pal: { o: O, W: '#f8fafc', w: '#d1d5db', R: '#ef4444', Y: '#fbbf24', y: '#f59e0b', K: O },
+    head: [
+      '................',
+      '......RRR.......',
+      '.....oRRRRo.....',
+      '....oWWWWWWo....',
+      '....oWWWWWWo....',
+      '....oWWWWWWo....',
+      '....oooooooo....',
+      '....oWWWWWWo....',
+      '....oWKWWKWo....',
+      '....oWKYYKWo....',
+      '....oWWyyWWo....',
+      '....oooooooo....',
+    ],
+    body: [
+      '...oWWWWWWWWo...',
+      '...oWwWWWWwWo...',
+      '...oWWwWWwWWo...',
+      '...oWwWWWWwWo...',
+      '...oWWWWWWWWo...',
+      '...owwwwwwwwo...',
+    ],
+    foot: '#f59e0b',
+    downedBody: '#f8fafc',
+    downedSkin: '#fbbf24',
+  },
+  banana_man: {
+    pal: { o: O, Y: '#fde047', y: '#eab308', B: '#78350f', S: '#fcd5b5', K: O, P: '#f49ac1' },
+    head: [
+      '.......BB.......',
+      '......oBBo......',
+      '.....oYYYYo.....',
+      '....oYYYYYYo....',
+      '...oYYYYYYYYo...',
+      '..oYYYYYYYYYYo..',
+      '..oYooooooooYo..',
+      '..oYoSSSSSSoYo..',
+      '..oYoSKSSKSoYo..',
+      '..oYoSKSSKSoYo..',
+      '..oYoPSSSSPoYo..',
+      '..oYooooooooYo..',
+    ],
+    body: [
+      '...oYYYYYYYYo...',
+      '...oYyYYYYyYo...',
+      '...oYyYYYYyYo...',
+      '...oYyYYYYyYo...',
+      '...oYYyYYyYYo...',
+      '...oBBBBBBBBo...',
+    ],
+    foot: '#78350f',
+    downedBody: '#fde047',
+    downedSkin: '#fcd5b5',
+  },
+  biohazard: {
+    pal: { o: O, Y: '#e0b00b', y: '#8a6508', G: '#4ade80', g: '#15803d', K: '#111827', M: '#1f2937', E: '#ff2d2d', T: '#9ca3af', B: '#0b0917' },
+    head: [
+      '................',
+      '......oooo......',
+      '....ooYYYYoo....',
+      '...oYYYYYYYYo...',
+      '...oYYyYYyYYo...',
+      '...oYYYYYYYYo...',
+      '...oMEMMMMEMo...',
+      '...oMMEMMEMMo...',
+      '...oYMMMMMMYo...',
+      '..oGGoKKKKoGGo..',
+      '..oggoKTTKoggo..',
+      '.....ooKKoo.....',
+    ],
+    body: [
+      '...oYKYYYYKYo...',
+      '...oYKYGGYKYo...',
+      '...oYKGBBGKYo...',
+      '...oYKYGGYKYo...',
+      '...oKKKyyKKKo...',
+      '...oyyyyyyyyo...',
+    ],
+    foot: '#111827',
+    downedBody: '#e0b00b',
+    downedSkin: '#1f2937',
+  },
+  demoness: {
+    pal: { o: O, R: '#dc2626', r: '#ef4444', N: '#ef4444', n: '#991b1b', K: '#34304a', k: '#5e5887', D: '#2d1b3d', Y: '#fde047', P: '#450a0a', G: '#fbbf24', W: '#b91c1c', w: '#f87171' },
+    head: [
+      '..oNo......oNo..',
+      '..oNNo....oNNo..',
+      '..oNNNooooNNNo..',
+      '....oKkKKKKo....',
+      '....oKKKKKKo....',
+      '....KKKKKKKK....',
+      '....KooooooK....',
+      '....KKKRRRRK....',
+      '....KRYRRYRK....',
+      '....KRYRRYRK....',
+      'W...KRRPPRRK...W',
+      'WW..KooooooK..WW',
+    ],
+    body: [
+      '.WWKDDDDDDDDKWW.',
+      'WwWKDDDrrDDDKWwW',
+      '.WwKDDDDDDDDKWw.',
+      '...oGGGGGGGGo...',
+      '...oDDDDDDDDo...',
+      '...oDrDDDDrDo...',
+    ],
+    foot: '#1f1b24',
+    downedBody: '#2d1b3d',
+    downedSkin: '#dc2626',
+  },
+  // The flames themselves (the moving tongues around the player) are drawn in game by FlameSystem; this is the glowing person underneath.
+  flames: {
+    pal: { o: O, R: '#dc2626', O: '#f97316', Y: '#fbbf24', W: '#fff7c2', S: '#ffe9a8', K: O, P: '#ffb870', r: '#b91c1c' },
+    head: [
+      '................',
+      '................',
+      '.....oRRRRo.....',
+      '....oROOOORo....',
+      '....oOYYYYOo....',
+      '...oOYYYYYYOo...',
+      '....oooooooo....',
+      '....oSSSSSSo....',
+      '....oSKSSKSo....',
+      '....oSKSSKSo....',
+      '....oPSSSSPo....',
+      '....oooooooo....',
+    ],
+    body: [
+      '...oRYYYYYYRo...',
+      '...oOYWWWWYOo...',
+      '...oOYWWWWYOo...',
+      '...oOOYWWYOOo...',
+      '...oROOYYOORo...',
+      '...orrRRRRrro...',
+    ],
+    foot: '#f97316',
+    downedBody: '#f97316',
+    downedSkin: '#ffe9a8',
+  },
+};

@@ -13,7 +13,9 @@ export type RoomType =
   | 'event'
   | 'elite'
   | 'boss'
-  | 'secret';
+  | 'secret'
+  | 'maze'
+  | 'anvil';
 
 export type BiomeId =
   | 'moonlit_grove'
@@ -269,6 +271,9 @@ export interface RoomData {
   cleared: boolean;
   doorsLocked: boolean;
   secretRevealed: boolean;
+  // Parent room whose secret wall is the reinforced door of an anvil room (opens when the floor boss falls).
+  anvilWall?: boolean;
+  anvilUsed?: boolean;
   enemies: EnemySpawnState[];
   loot: LootSpawnState[];
   shopStock?: ShopStockItem[];

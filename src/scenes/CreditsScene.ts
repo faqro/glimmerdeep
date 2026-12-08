@@ -5,7 +5,7 @@ import { kaiAds } from '../kaios/KaiAds';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { recordGameFinished } from '../kaios/KaiOsProgress';
 import { net } from '../systems/MultiplayerSystem';
-import { getMenuViewportWidth, setupMenuViewport } from '../utils/TvLayout';
+import { addScreenBackdrop, setupMenuViewport } from '../utils/TvLayout';
 
 interface CreditLine {
   text: string;
@@ -60,7 +60,7 @@ export class CreditsScene extends Phaser.Scene {
     net.onPeerJoined = undefined;
     net.onPeerLeft = undefined;
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x000000);
+    addScreenBackdrop(this, 0x000000);
 
     this.showLine(0);
   }

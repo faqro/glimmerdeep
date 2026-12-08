@@ -520,6 +520,8 @@ export class DungeonGenerator {
       normalRooms[i].type = combinedTypes[i] ?? 'combat';
     }
 
+    this.placeMazeAndAnvilRooms(grid, levelIndex, floorSeed);
+
     // Populate each room's contents deterministically
     for (let y = 0; y < 6; y++) {
       for (let x = 0; x < 6; x++) {
@@ -536,6 +538,172 @@ export class DungeonGenerator {
       modifier,
       rooms: grid as RoomData[][],
     };
+  }
+
+  // Maze rooms (floors 2-6, ~1 in 50 enemy rooms) and the single anvil room (floors 3-6, ~1 in 100 rooms) are
+  // layered on top of the finished layout with their own RNG so the rest of the floor generates exactly as before.
+  // Every version of the game must perform these steps in this exact order with the same RNG calls.
+  private static placeMazeAndAnvilRooms(grid: (RoomData | null)[][], levelIndex: number, floorSeed: number): void {
+    const rng = new SeededRandom(deriveSeed(floorSeed, 9001, 5));
+    const isEnemyRoom = (r: RoomData | null): r is RoomData =>
+      Boolean(r) && (r!.type === 'combat' || r!.type === 'hazard');
+
+    if (levelIndex >= 1 && levelIndex <= 5) {
+      for (let y = 0; y < 6; y++) {
+        for (let x = 0; x < 6; x++) {
+          const r = grid[y][x];
+          if (isEnemyRoom(r) && rng.chance(0.04)) r.type = 'maze';
+        }
+      }
+    }
+
+    if (levelIndex < 2 || levelIndex > 5 || !rng.chance(0.36)) return;
+
+    const hasSecretConnection = (r: RoomData): boolean =>
+      Boolean(r.connections.secretNorth || r.connections.secretSouth || r.connections.secretEast || r.connections.secretWest);
+    const candidates: RoomData[] = [];
+    for (let y = 0; y < 6; y++) {
+      for (let x = 0; x < 6; x++) {
+        const r = grid[y][x];
+        if (isEnemyRoom(r) && !hasSecretConnection(r)) candidates.push(r);
+      }
+    }
+    rng.shuffle(candidates);
+
+    // True when every other non-secret room is still reachable from the start without passing through `excluded`
+    const connectedWithout = (excluded: RoomData): boolean => {
+      const seen = new Set<string>(['0,2']);
+      const queue: Array<[number, number]> = [[0, 2]];
+      let expected = 0;
+      for (let y = 0; y < 6; y++) {
+        for (let x = 0; x < 6; x++) {
+          const r = grid[y][x];
+          if (r && r.type !== 'secret' && r !== excluded) expected++;
+        }
+      }
+      const steps: Array<['north' | 'south' | 'east' | 'west', number, number]> = [
+        ['north', 0, -1],
+        ['south', 0, 1],
+        ['east', 1, 0],
+        ['west', -1, 0],
+      ];
+      while (queue.length > 0) {
+        const [x, y] = queue.shift()!;
+        const r = grid[y][x]!;
+        for (const [dir, dx, dy] of steps) {
+          if (!r.connections[dir]) continue;
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || nx >= 6 || ny < 0 || ny >= 6) continue;
+          const nr = grid[ny][nx];
+          if (!nr || nr === excluded || nr.type === 'secret' || seen.has(`${nx},${ny}`)) continue;
+          seen.add(`${nx},${ny}`);
+          queue.push([nx, ny]);
+        }
+      }
+      return seen.size === expected;
+    };
+
+    for (const cand of candidates) {
+      if (!connectedWithout(cand)) continue;
+      const parentOptions: Array<{
+        nx: number;
+        ny: number;
+        parentSecretField: 'secretNorth' | 'secretSouth' | 'secretEast' | 'secretWest';
+        backField: 'north' | 'south' | 'east' | 'west';
+      }> = [
+        { nx: cand.gx, ny: cand.gy - 1, parentSecretField: 'secretSouth', backField: 'north' },
+        { nx: cand.gx, ny: cand.gy + 1, parentSecretField: 'secretNorth', backField: 'south' },
+        { nx: cand.gx + 1, ny: cand.gy, parentSecretField: 'secretWest', backField: 'east' },
+        { nx: cand.gx - 1, ny: cand.gy, parentSecretField: 'secretEast', backField: 'west' },
+      ];
+      const validParents = parentOptions.filter((p) => {
+        if (p.nx < 0 || p.nx >= 6 || p.ny < 0 || p.ny >= 6) return false;
+        if ((p.nx === 0 && p.ny === 2) || (p.nx === 5 && p.ny === 2)) return false;
+        const pr = grid[p.ny][p.nx];
+        return Boolean(pr && pr.type !== 'secret' && !hasSecretConnection(pr));
+      });
+      if (validParents.length === 0) continue;
+
+      const chosen = rng.pick(validParents);
+      const parent = grid[chosen.ny][chosen.nx]!;
+
+      if (cand.connections.north && grid[cand.gy - 1]?.[cand.gx]) grid[cand.gy - 1][cand.gx]!.connections.south = false;
+      if (cand.connections.south && grid[cand.gy + 1]?.[cand.gx]) grid[cand.gy + 1][cand.gx]!.connections.north = false;
+      if (cand.connections.east && grid[cand.gy]?.[cand.gx + 1]) grid[cand.gy][cand.gx + 1]!.connections.west = false;
+      if (cand.connections.west && grid[cand.gy]?.[cand.gx - 1]) grid[cand.gy][cand.gx - 1]!.connections.east = false;
+      cand.connections = { north: false, south: false, east: false, west: false };
+
+      cand.type = 'anvil';
+      parent.connections[chosen.parentSecretField] = true;
+      parent.anvilWall = true;
+      cand.connections[chosen.backField] = true;
+      return;
+    }
+  }
+
+  // 5x5 cell perfect maze inside the 9x9 interior (cells sit on odd tiles, walls on the even tiles between them).
+  // The four doorways (tile 5 of each border) always open onto a cell, and a perfect maze connects every cell, so all
+  // four outer walls are reachable from each other. Returns the wall tiles in row-major order.
+  static generateMazeWalls(roomSeed: number): Array<{ tx: number; ty: number }> {
+    const rng = new SeededRandom(deriveSeed(roomSeed, 31337, 1));
+    const N = 5;
+    const visited: boolean[] = new Array(N * N).fill(false);
+    const passageEast: boolean[] = new Array(N * N).fill(false);
+    const passageSouth: boolean[] = new Array(N * N).fill(false);
+    const steps = [
+      { dx: 0, dy: -1 },
+      { dx: 1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: -1, dy: 0 },
+    ];
+    const start = rng.int(0, N * N - 1);
+    visited[start] = true;
+    const stack: number[] = [start];
+    while (stack.length > 0) {
+      const cur = stack[stack.length - 1];
+      const cx = cur % N;
+      const cy = Math.floor(cur / N);
+      const options: number[] = [];
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + steps[d].dx;
+        const ny = cy + steps[d].dy;
+        if (nx < 0 || nx >= N || ny < 0 || ny >= N || visited[ny * N + nx]) continue;
+        options.push(d);
+      }
+      if (options.length === 0) {
+        stack.pop();
+        continue;
+      }
+      const d = options[rng.int(0, options.length - 1)];
+      const nx = cx + steps[d].dx;
+      const ny = cy + steps[d].dy;
+      if (d === 1) passageEast[cur] = true;
+      else if (d === 3) passageEast[ny * N + nx] = true;
+      else if (d === 2) passageSouth[cur] = true;
+      else passageSouth[ny * N + nx] = true;
+      visited[ny * N + nx] = true;
+      stack.push(ny * N + nx);
+    }
+
+    const walls: Array<{ tx: number; ty: number }> = [];
+    for (let ty = 1; ty <= 9; ty++) {
+      for (let tx = 1; tx <= 9; tx++) {
+        const oddX = tx % 2 === 1;
+        const oddY = ty % 2 === 1;
+        if (oddX && oddY) continue;
+        if (!oddX && !oddY) {
+          walls.push({ tx, ty });
+        } else if (!oddX) {
+          const cellLeft = ((ty - 1) / 2) * N + (tx / 2 - 1);
+          if (!passageEast[cellLeft]) walls.push({ tx, ty });
+        } else {
+          const cellAbove = (ty / 2 - 1) * N + (tx - 1) / 2;
+          if (!passageSouth[cellAbove]) walls.push({ tx, ty });
+        }
+      }
+    }
+    return walls;
   }
 
   private static ensureAllRoomsAccessible(
@@ -777,6 +945,25 @@ export class DungeonGenerator {
         y: 88,
         collected: false,
       });
+      return;
+    }
+
+    if (room.type === 'maze') {
+      room.cleared = true;
+      room.puzzleObstacles = this.generateMazeWalls(room.seed);
+      room.loot.push({
+        uid: `chest_${room.gx}_${room.gy}`,
+        kind: 'chest',
+        x: 88,
+        y: 88,
+        collected: false,
+      });
+      return;
+    }
+
+    if (room.type === 'anvil') {
+      room.cleared = true;
+      room.anvilUsed = false;
       return;
     }
 

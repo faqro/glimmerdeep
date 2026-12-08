@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
-import { isMobileMode, mobileInput, NavDir, VirtualButton } from './MobileInput';
+import { mobileInput, NavDir, usesTouchShell, VirtualButton } from './MobileInput';
 
 export interface VirtualKeyboardOptions {
   title: string;
@@ -180,7 +180,7 @@ export class VirtualKeyboard {
     this.row = 1;
     this.col = 0;
     this.visible = true;
-    this.activeUseDom = Boolean(this.domRoot && isMobileMode());
+    this.activeUseDom = Boolean(this.domRoot && usesTouchShell());
 
     if (this.activeUseDom && this.domRoot) {
       if (this.domTitleEl) this.domTitleEl.textContent = opts.title;

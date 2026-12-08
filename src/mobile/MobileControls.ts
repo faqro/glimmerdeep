@@ -419,6 +419,7 @@ function setupJoystick(base: HTMLElement, knob: HTMLElement): void {
 
   base.addEventListener('pointerup', endStick);
   base.addEventListener('pointercancel', endStick);
+  base.addEventListener('lostpointercapture', endStick);
 }
 
 function setupOctagonDpad(dpad: HTMLElement): void {
@@ -521,4 +522,5 @@ function setupOctagonDpad(dpad: HTMLElement): void {
 
   dpad.addEventListener('pointerup', endDpad);
   dpad.addEventListener('pointercancel', endDpad);
+  dpad.addEventListener('lostpointercapture', endDpad);
 }

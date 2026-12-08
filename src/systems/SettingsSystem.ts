@@ -21,6 +21,7 @@ export interface GameSettings {
   hideEnvironmentText: boolean;
   smartphoneControllers: boolean;
   mobileControls: boolean;
+  autoAim: boolean;
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -38,6 +39,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   hideEnvironmentText: false,
   smartphoneControllers: false,
   mobileControls: true,
+  autoAim: false,
 };
 
 const PROFANITY_B64 =
@@ -120,6 +122,9 @@ class SettingsManager {
       }
       if (typeof parsed.mobileControls === 'boolean') {
         this.data.mobileControls = parsed.mobileControls;
+      }
+      if (typeof parsed.autoAim === 'boolean') {
+        this.data.autoAim = parsed.autoAim;
       }
     } catch {
       // ignore storage errors

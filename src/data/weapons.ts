@@ -8,7 +8,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     description: 'Fast slash (2 dmg)',
     style: 'melee_arc',
     damage: 2,
-    maxUses: 12,
+    maxUses: 30,
     cooldownMs: 260,
     range: 34,
     staminaCost: 0,

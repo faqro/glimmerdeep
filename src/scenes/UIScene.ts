@@ -6,7 +6,7 @@ import { applyRarityTextStyle, ARTIFACTS, CONSUMABLES, STATUS_EFFECTS } from '..
 import { WEAPONS } from '../data/weapons';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { getKaiOsRoomView } from '../kaios/KaiOsLayout';
-import { isMobileMode, mobileInput, NavDir, usesTouchShell, VirtualButton } from '../mobile/MobileInput';
+import { isMobileBuild, isMobileMode, isTouchOverlayActive, mobileInput, NavDir, usesTouchShell, VirtualButton } from '../mobile/MobileInput';
 import { VirtualKeyboard } from '../mobile/VirtualKeyboard';
 import { getControlActionText, getControlIconTexture, getGamepadButtonTexture } from '../systems/ControlHints';
 import { GameAction, inputSystem, localCoopSession } from '../systems/InputSystem';
@@ -71,6 +71,11 @@ export class UIScene extends Phaser.Scene {
   private kaiSlotXs = [32, 58, 84];
   private promptX = 180;
   private promptY = 254;
+  // Handheld Mode: edges of the (taller than 270) canvas in 360x270 design coordinates.
+  private hhTop = 0;
+  private hhBottom = 270;
+  private hhLeft = 0;
+  private hhRight = 360;
   private localCornerHUDs: Array<{
     container: Phaser.GameObjects.Container;
     nameTxt: Phaser.GameObjects.BitmapText;
@@ -160,6 +165,13 @@ export class UIScene extends Phaser.Scene {
         // The HUD is laid out in real screen pixels on the portrait canvas (no 360x270 design scaling).
         this.cameras.main.setZoom(1);
         this.cameras.main.centerOn(this.scale.width / 2, this.scale.height / 2);
+        return;
+      }
+      if (usesTouchShell()) {
+        // Handheld Mode: the canvas is taller than 270, so keep 1:1 scale and centre the 360x270 design.
+        this.cameras.main.setZoom(1);
+        this.cameras.main.setScroll(180 - this.scale.width / 2, 135 - this.scale.height / 2);
+        if (this.allyContainer) this.layoutHandheldHud();
         return;
       }
       const uiScale = this.scale.width / 360;
@@ -315,12 +327,13 @@ export class UIScene extends Phaser.Scene {
       this.unsubBtn?.();
       this.unsubCtrl?.();
       this.virtualKeyboard?.destroy();
-      if (usesTouchShell()) {
+      if (isMobileBuild()) {
         mobileInput.setHudState({ inGame: false, chatAvailable: false, activeSlot: 0, inventory: [null, null, null] });
       }
     });
 
     if (usesTouchShell()) {
+      this.layoutHandheldHud();
       for (let i = 0; i < 3; i++) {
         this.slotBgs[i].setVisible(false);
         this.slotIcons[i].setVisible(false);
@@ -347,6 +360,23 @@ export class UIScene extends Phaser.Scene {
       this.layoutKaiOsHud();
       this.refreshControlHints();
     }
+  }
+
+  // Handheld Mode: the room fills the canvas, so the remaining overlays hug the real screen edges.
+  private layoutHandheldHud(): void {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    this.hhTop = 135 - h / 2;
+    this.hhBottom = 135 + h / 2;
+    this.hhLeft = 180 - w / 2;
+    this.hhRight = 180 + w / 2;
+
+    this.allyContainer.setPosition(this.hhLeft + 4, this.hhTop + 4);
+    this.bossContainer.setPosition(180, 14 + this.hhTop);
+    this.promptY = this.hhBottom - 16;
+    this.spectateBar.setPosition(0, this.hhBottom - 270);
+    this.chatInputContainer.setPosition(this.hhRight - 360, this.hhBottom - 270);
+    this.layoutChatMessages();
   }
 
   // Portrait HUD for KaiOS: health/status/minimap in a top bar, inventory in a bottom bar, room in between.
@@ -592,19 +622,19 @@ export class UIScene extends Phaser.Scene {
   }
 
   private layoutChatMessages(): void {
-    let bottomY = 244;
+    let bottomY = 244 + (this.hhBottom - 270);
     for (let i = this.chatMessages.length - 1; i >= 0; i--) {
       const item = this.chatMessages[i];
       if (!item.container.active) continue;
       const cy = Math.round(bottomY - item.height / 2);
-      item.container.setY(cy);
+      item.container.setPosition(this.hhRight - 360, cy);
       bottomY -= item.height + 2;
     }
   }
 
   private buildMapOverlay(): void {
     this.mapOverlay = this.add.container(0, 0).setVisible(false).setDepth(50);
-    const dim = this.add.rectangle(180, 135, isKaiOsBuild() ? 720 : 360, isKaiOsBuild() ? 720 : 270, 0x0b0917, 0.72).setInteractive();
+    const dim = this.add.rectangle(180, 135, isKaiOsBuild() || usesTouchShell() ? 720 : 360, isKaiOsBuild() || usesTouchShell() ? 720 : 270, 0x0b0917, 0.72).setInteractive();
     dim.on('pointerdown', () => this.closeMap());
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(isKaiOsBuild() ? 230 : 260, 196);
     this.mapTitleTxt = addPixelText(this, 180, 50, '', 8, 0xf49ac1, 0.5, 0.5, isKaiOsBuild() ? 216 : 240);
@@ -633,7 +663,7 @@ export class UIScene extends Phaser.Scene {
     this.pauseOverlay = this.add.container(0, 0).setVisible(false).setDepth(70);
     this.pauseButtons = [];
     this.basePauseButtons = [];
-    const dim = this.add.rectangle(180, 135, isKaiOsBuild() ? 720 : 360, isKaiOsBuild() ? 720 : 270, 0x0b0917, 0.75);
+    const dim = this.add.rectangle(180, 135, isKaiOsBuild() || usesTouchShell() ? 720 : 360, isKaiOsBuild() || usesTouchShell() ? 720 : 270, 0x0b0917, 0.75);
     this.pausePanel = this.add.rectangle(180, 135, 180, 138, 0x181430, 0.96).setStrokeStyle(2, 0x5d4e9e);
     this.pauseTitleTxt = addPixelText(this, 180, 80, 'PAUSED', 8, 0xf49ac1, 0.5, 0.5);
 
@@ -861,7 +891,7 @@ export class UIScene extends Phaser.Scene {
     this.shopOverlay.removeAll(true);
     this.shopCards = [];
     const kos = isKaiOsBuild();
-    const dim = this.add.rectangle(180, 135, kos ? 720 : 360, kos ? 720 : 270, 0x0b0917, 0.78);
+    const dim = this.add.rectangle(180, 135, kos || usesTouchShell() ? 720 : 360, kos || usesTouchShell() ? 720 : 270, 0x0b0917, 0.78);
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(kos ? 230 : 344, kos ? 246 : 218);
     const title = addPixelText(this, 180, kos ? 26 : 38, "MIMI'S MAGICAL WARES", 8, 0xffd275, 0.5, 0.5);
     const shopHint = kos
@@ -1096,7 +1126,7 @@ export class UIScene extends Phaser.Scene {
     if (isLocalCoop) {
       return hasBoss ? 82 : 60;
     }
-    return hasBoss ? 31 : 12;
+    return (hasBoss ? 31 : 12) + this.hhTop;
   }
 
   showToast(message: string, color = '#66ffd9'): void {
@@ -1307,9 +1337,9 @@ export class UIScene extends Phaser.Scene {
       this.roomCoordTxt.setFontSize(8);
       this.renderMinimap(payload.rooms, payload.currentRoom, this.scale.width - 37, 4, 5, 4);
     } else {
-      this.minimapPanel.setPosition(323, 32).setDisplaySize(50, 50);
-      this.roomCoordTxt.setFontSize(8).setPosition(323, 61);
-      this.renderMinimap(payload.rooms, payload.currentRoom, 305, 14);
+      this.minimapPanel.setPosition(this.hhRight - 37, 32 + this.hhTop).setDisplaySize(50, 50);
+      this.roomCoordTxt.setFontSize(8).setPosition(this.hhRight - 37, 61 + this.hhTop);
+      this.renderMinimap(payload.rooms, payload.currentRoom, this.hhRight - 55, 14 + this.hhTop);
     }
     const col = String.fromCharCode(65 + payload.currentRoom.gx);
     const row = payload.currentRoom.gy + 1;
@@ -1328,7 +1358,9 @@ export class UIScene extends Phaser.Scene {
       const allyCount = Math.min(3, payload.allies.length);
       const speedrunPos = isKaiOsBuild()
         ? { x: 114, y: 24 }
-        : { x: 292, y: 132 + (allyCount > 0 ? allyCount * 11 + 2 : 0) };
+        : usesTouchShell()
+          ? { x: this.hhRight - 68, y: this.hhTop + 72 }
+          : { x: 292, y: 132 + (allyCount > 0 ? allyCount * 11 + 2 : 0) };
       this.speedrunTxt
         .setPosition(speedrunPos.x, speedrunPos.y)
         .setText(formatted)
@@ -1342,8 +1374,44 @@ export class UIScene extends Phaser.Scene {
     }
   }
 
+  private pushMobileHudState(payload: UIStatePayload): void {
+    const p = payload.player;
+    mobileInput.setHudState({
+      inGame: true,
+      chatAvailable: net.mode !== 'solo' && !localCoopSession.active && settingsSystem.current.chatMessages,
+      activeSlot: p.activeSlot,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      shield: p.shield,
+      stamina: p.stamina,
+      maxStamina: p.maxStamina,
+      shards: p.shards,
+      statusEffects: p.statusEffects.slice(0, 4).map((eff) => ({
+        id: eff.id,
+        color: STATUS_EFFECTS[eff.id].color,
+        remainingMs: eff.remainingMs,
+      })),
+      inventory: p.inventory.map((item) =>
+        item
+          ? {
+              name: item.name,
+              description: item.description,
+              uses: item.uses,
+              maxUses: item.maxUses,
+              iconDataUrl: this.getIconDataUrl(item.iconKey),
+              rarity: item.rarity,
+            }
+          : null
+      ),
+    });
+  }
+
   private updateSinglePlayerHUD(payload: UIStatePayload): void {
     const p = payload.player;
+
+    if (isTouchOverlayActive()) {
+      this.pushMobileHudState(payload);
+    }
 
     if (usesTouchShell()) {
       const allies = payload.allies.slice(0, 3);
@@ -1359,34 +1427,7 @@ export class UIScene extends Phaser.Scene {
           lbl.setVisible(false);
         }
       }
-      mobileInput.setHudState({
-        inGame: true,
-        chatAvailable: net.mode !== 'solo' && !localCoopSession.active && settingsSystem.current.chatMessages,
-        activeSlot: p.activeSlot,
-        hp: p.hp,
-        maxHp: p.maxHp,
-        shield: p.shield,
-        stamina: p.stamina,
-        maxStamina: p.maxStamina,
-        shards: p.shards,
-        statusEffects: p.statusEffects.slice(0, 4).map((eff) => ({
-          id: eff.id,
-          color: STATUS_EFFECTS[eff.id].color,
-          remainingMs: eff.remainingMs,
-        })),
-        inventory: p.inventory.map((item) =>
-          item
-            ? {
-                name: item.name,
-                description: item.description,
-                uses: item.uses,
-                maxUses: item.maxUses,
-                iconDataUrl: this.getIconDataUrl(item.iconKey),
-                rarity: item.rarity,
-              }
-            : null
-        ),
-      });
+      this.pushMobileHudState(payload);
       return;
     }
 
@@ -1598,7 +1639,7 @@ export class UIScene extends Phaser.Scene {
       for (let x = 0; x < 6; x++) {
         const r = rooms[y]?.[x];
         if (!r) continue;
-        if (r.type === 'secret' && !r.secretRevealed && !r.visited) continue;
+        if ((r.type === 'secret' || r.type === 'anvil') && !r.secretRevealed && !r.visited) continue;
         if (!r.visited && !this.isAdjacentToVisited(rooms, x, y)) continue;
 
         let color = r.visited ? 0x5d4e9e : 0x2b2447;
@@ -1606,6 +1647,7 @@ export class UIScene extends Phaser.Scene {
         else if (r.type === 'merchant') color = 0x6ef3ff;
         else if (r.type === 'healing') color = 0x66ffd9;
         else if (r.type === 'treasure' || r.type === 'secret') color = 0xffd275;
+        else if (r.type === 'anvil') color = 0x9ca3af;
         if (r.gx === current.gx && r.gy === current.gy) color = 0xffffff;
 
         this.minimapGfx.fillStyle(color, 1);
@@ -1633,7 +1675,7 @@ export class UIScene extends Phaser.Scene {
       for (let x = 0; x < 6; x++) {
         const r = payload.rooms[y]?.[x];
         if (!r) continue;
-        if (r.type === 'secret' && !r.secretRevealed && !r.visited) continue;
+        if ((r.type === 'secret' || r.type === 'anvil') && !r.secretRevealed && !r.visited) continue;
         if (!r.visited && !this.isAdjacentToVisited(payload.rooms, x, y)) continue;
 
         const rx = ox + x * step;
@@ -1648,6 +1690,7 @@ export class UIScene extends Phaser.Scene {
         else if (r.type === 'merchant') color = 0x6ef3ff;
         else if (r.type === 'healing') color = 0x66ffd9;
         else if (r.type === 'treasure' || r.type === 'secret') color = 0xffd275;
+        else if (r.type === 'anvil') color = 0x9ca3af;
         if (r.gx === payload.currentRoom.gx && r.gy === payload.currentRoom.gy) color = 0xffe066;
 
         this.mapGfx.fillStyle(0x100d24, 1);

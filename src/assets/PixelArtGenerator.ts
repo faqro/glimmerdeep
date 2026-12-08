@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { ALL_PETS, PetDef } from '../data/pets';
-import { DLC_CHARACTERS, DlcCharacterId, PLAYER_PALETTES } from '../data/palettes';
+import { drawRabbitFrame, drawSnakeFrame, drawTurtleFrame, PetArtCtx } from './newPetArt';
+import { DLC_CHARACTERS, DlcCharacterId, CustomSkinId, PLAYER_PALETTES } from '../data/palettes';
+import { CUSTOM_SKINS } from './customSkinArt';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { PlayerPalette } from '../types/game';
 
@@ -899,6 +901,28 @@ export class PixelArtGenerator {
       'oooooooooooooooo',
     ], { o: '#100d24', C: '#ff75c3', h: '#ffffff', S: '#6a5d9e', P: '#9bf6ff' });
     shrine.tex.refresh();
+
+    // Anvil (16x20)
+    const anvil = this.createCanvas('obj_anvil', 16, 20);
+    this.drawGrid(anvil.ctx, 0, 0, [
+      '................',
+      '................',
+      '................',
+      '................',
+      '.ooooooooooooooo',
+      'oLLLLLLLLLLLLLLo',
+      'oMMMMMMMMMMMMMMo',
+      '.ooMMMMMMMMMMoo.',
+      '...oDDMMMMDDo...',
+      '....oDDMMDDo....',
+      '....oDDMMDDo....',
+      '....oDDMMDDo....',
+      '...oDDDMMDDDo...',
+      '..oBBBBBBBBBBo..',
+      '.oBBBBBBBBBBBBo.',
+      'oooooooooooooooo',
+    ], { o: '#100d24', L: '#e2e8f0', M: '#94a3b8', D: '#64748b', B: '#475569' });
+    anvil.tex.refresh();
 
     // Merchant Mimi (16x22)
     const merch = this.createCanvas('obj_merchant', 16, 22);
@@ -2146,7 +2170,49 @@ export class PixelArtGenerator {
       this.buildPlayerSheet(pal);
     }
     for (const dlc of DLC_CHARACTERS) {
-      this.buildDlcCharacterSheet(dlc.id);
+      if (dlc.id in CUSTOM_SKINS) this.buildCustomSkinSheet(dlc.id as CustomSkinId);
+      else this.buildDlcCharacterSheet(dlc.id as DlcCharacterId);
+    }
+  }
+
+  private buildCustomSkinSheet(skinId: CustomSkinId): void {
+    const art = CUSTOM_SKINS[skinId];
+    const fw = 16;
+    const fh = 24;
+    const { ctx, tex } = this.createCanvas(`player_${skinId}`, fw * 6, fh);
+
+    const drawFrame = (frameIdx: number, bobY: number, legOffset: number, squash: boolean, downed: boolean) => {
+      const ox = frameIdx * fw;
+      if (downed) {
+        this.px(ctx, ox + 2, 16, '#100d24', 12, 6);
+        this.px(ctx, ox + 3, 17, art.downedBody, 6, 4);
+        this.px(ctx, ox + 9, 17, art.downedSkin, 4, 4);
+        this.px(ctx, ox + 10, 18, '#100d24', 1, 1);
+        this.px(ctx, ox + 12, 18, '#100d24', 1, 1);
+        this.px(ctx, ox + 5, 13, '#ffe066', 2, 1);
+        this.px(ctx, ox + 10, 12, '#ffe066', 2, 1);
+        return;
+      }
+      const y = 3 + bobY + (squash ? 2 : 0);
+      const body = squash ? art.body.filter((_, i) => i !== 3) : art.body;
+      this.drawGrid(ctx, ox, y, art.head, art.pal);
+      this.drawGrid(ctx, ox, y + 12, body, art.pal);
+      const fy = y + 12 + body.length;
+      const fwid = art.footW ?? 3;
+      this.px(ctx, ox + (art.footL ?? 4) + legOffset, fy, art.foot, fwid, 2);
+      this.px(ctx, ox + (art.footR ?? 9) - legOffset, fy, art.foot, fwid, 2);
+    };
+
+    drawFrame(0, 0, 0, false, false);
+    drawFrame(1, 1, 0, false, false);
+    drawFrame(2, 0, -1, false, false);
+    drawFrame(3, 1, 1, false, false);
+    drawFrame(4, 0, 0, true, false);
+    drawFrame(5, 0, 0, false, true);
+
+    tex.refresh();
+    for (let i = 0; i < 6; i++) {
+      tex.add(i, 0, i * fw, 0, fw, fh);
     }
   }
 
@@ -3110,6 +3176,19 @@ export class PixelArtGenerator {
         // Feet
         this.px(ctx, ox + 5 + stride, 13, '#100d24', 2, 2);
         this.px(ctx, ox + 9 - stride, 13, '#100d24', 2, 2);
+      } else if (pet.category === 'rabbit' || pet.id === 'sleepy_turtle' || pet.id === 'garden_snake') {
+        const art: PetArtCtx = {
+          px: (x, y, color, w = 1, h = 1) => this.px(ctx, x, y, color, w, h),
+          id: pet.id,
+          p1,
+          p1Dk,
+          p2,
+          acc,
+          eye,
+        };
+        if (pet.category === 'rabbit') drawRabbitFrame(art, ox, f);
+        else if (pet.id === 'sleepy_turtle') drawTurtleFrame(art, ox, f);
+        else drawSnakeFrame(art, ox, f);
       }
     }
 

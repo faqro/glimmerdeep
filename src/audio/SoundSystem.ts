@@ -220,6 +220,13 @@ class SoundSystemImpl {
     this.playOggSfx(bossDeadSfxUrl, 0.45);
   }
 
+  // Ominous swell: a low rising rumble with a falling shimmer on top, for a room's enemies summoning in
+  playEnemySpawn(): void {
+    this.tone(80, 240, 0.36, 'sine', 0.09);
+    this.tone(160, 420, 0.3, 'triangle', 0.035);
+    setTimeout(() => this.tone(720, 190, 0.26, 'triangle', 0.035), 110);
+  }
+
   playWindGust(): void {
     const sfxMult = settingsSystem.current.sfxVolume / 100;
     if (sfxMult <= 0) return;
@@ -366,6 +373,12 @@ class SoundSystemImpl {
 
   playPlayerHurt(): void {
     this.tone(140, 55, 0.18, 'sawtooth', 0.1);
+  }
+
+  // Rubber-chicken squeak for the Chicken Man skin: two quick rising chirps
+  playSqueak(): void {
+    this.tone(1250, 2300, 0.07, 'square', 0.05);
+    setTimeout(() => this.tone(1500, 2700, 0.09, 'square', 0.045), 70);
   }
 
   playDodge(): void {

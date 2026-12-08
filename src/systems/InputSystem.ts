@@ -336,6 +336,7 @@ class InputSystem {
     this.started = true;
 
     window.addEventListener('keydown', (ev) => {
+      mobileInput.setTouchDetected(false);
       if (!isMobileMode()) {
         this.setControlType('keyboard');
       }
@@ -364,6 +365,7 @@ class InputSystem {
 
     window.addEventListener('pointerdown', (ev) => {
       if (ev.pointerType === 'touch') {
+        mobileInput.setTouchDetected(true);
         this.setControlType('touch');
       } else if (!isMobileMode()) {
         this.setControlType('keyboard');
@@ -523,6 +525,7 @@ class InputSystem {
     }
 
     if (anyInput) {
+      mobileInput.setTouchDetected(false);
       this.setControlType('gamepad');
     }
 

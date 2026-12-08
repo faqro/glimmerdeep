@@ -2,6 +2,7 @@ import { registerPlugin } from '@capacitor/core';
 import Phaser from 'phaser';
 import { settingsSystem } from '../systems/SettingsSystem';
 import { initMobileControls } from './MobileControls';
+import { isTouchOverlayActive, mobileInput } from './MobileInput';
 
 interface OrientationPlugin {
   setLandscape(): Promise<void>;
@@ -669,7 +670,83 @@ const MOBILE_CSS = `
   #mobile-shell.mc-controls-disabled #mobile-controls {
     display: none !important;
   }
+
+  /* Handheld Mode off, screen touched during gameplay: float the touch controls over the landscape game */
+  #mobile-shell.mc-controls-disabled.mc-touch-overlay #mobile-controls {
+    display: grid !important;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    width: 100vw;
+    height: 100dvh;
+    padding: 8px max(14px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: 1fr;
+    align-items: end;
+    gap: 12px;
+    background: transparent;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-columns {
+    display: contents;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-col-left {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+    align-self: end;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-col-right {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+    align-self: end;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-stick-base,
+  #mobile-shell.mc-touch-overlay .mc-dpad {
+    width: min(38dvh, 130px);
+    height: min(38dvh, 130px);
+    opacity: 0.78;
+    pointer-events: auto;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-btn,
+  #mobile-shell.mc-touch-overlay .mc-inv-slot {
+    opacity: 0.85;
+    pointer-events: auto;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-pad-label,
+  #mobile-shell.mc-touch-overlay .mc-stats-bar,
+  #mobile-shell.mc-touch-overlay .mc-inv-info {
+    display: none !important;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-bottom-hud {
+    grid-column: 2;
+    grid-row: 1;
+    width: auto;
+    justify-self: center;
+    align-self: end;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-inv-bar {
+    background: rgba(20, 16, 41, 0.6);
+    border-color: rgba(93, 78, 158, 0.8);
+    pointer-events: none;
+  }
 `;
+
+function updateTouchOverlayClass(): void {
+  document
+    .getElementById('mobile-shell')
+    ?.classList.toggle('mc-touch-overlay', isTouchOverlayActive());
+}
 
 export function syncMobileShellControlsState(scaleManager?: Phaser.Scale.ScaleManager): void {
   const shell = document.getElementById('mobile-shell');
@@ -677,6 +754,7 @@ export function syncMobileShellControlsState(scaleManager?: Phaser.Scale.ScaleMa
 
   const controlsEnabled = settingsSystem.current.mobileControls;
   shell.classList.toggle('mc-controls-disabled', !controlsEnabled);
+  updateTouchOverlayClass();
   settingsSystem.applyCrtScanlines();
 
   if (!controlsEnabled) {
@@ -742,6 +820,7 @@ export function mountMobileShell(): void {
     initMobileControls(controlsRoot);
   }
 
+  mobileInput.onTouchOverlayChange(updateTouchOverlayClass);
   syncMobileShellControlsState();
 }
 

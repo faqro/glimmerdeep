@@ -4,7 +4,7 @@ import { SoundSystem } from '../audio/SoundSystem';
 import { isMobileMode, NavDir } from '../mobile/MobileInput';
 import { inputSystem } from '../systems/InputSystem';
 import { decodeSoloRunScore, isGooglePlayBuild, LeaderboardName, steamSystem } from '../systems/SteamSystem';
-import { getMenuViewportWidth, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
+import { addScreenBackdrop, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 const TABS: LeaderboardName[] = ['Solo All Runs', 'Solo Speedrun', 'Co-op Speedrun'];
 
@@ -58,7 +58,7 @@ export class LeaderboardScene extends Phaser.Scene {
     this.focusIdx = 4;
     this.loadSeq = 0;
 
-    this.add.rectangle(180, 135, getMenuViewportWidth(), 270, 0x0e0c21);
+    addScreenBackdrop(this, 0x0e0c21);
     addPixelText(this, 180, 18, 'LEADERBOARDS', 16, 0xf49ac1, 0.5, 0.5);
 
     this.allRunsTabBg = this.add.image(71, 42, 'ui_btn').setDisplaySize(106, 18);
