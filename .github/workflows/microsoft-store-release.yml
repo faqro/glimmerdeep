@@ -1,0 +1,211 @@
+name: Microsoft Store (GDK) Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Upload the package to Partner Center after building
+        type: boolean
+        default: false
+      branch:
+        description: Partner Center branch to upload to (defaults to the PARTNER_CENTER_BRANCH variable, then Main)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  # Pinned so that makepkg behavior (e.g. which MSIXVC format is the default) does not change unexpectedly.
+  GDK_VERSION: 2610.0.9661
+  GDK_URL: https://download.microsoft.com/download/6a0182a2-1b1a-4b2a-816b-27451119e490/GDK_2610.0.9661.zip
+  GDK_SHA256: B5773C5FDF0B5B1AF0C35F9B7D22CF27D58C6F3FAFD4F61E0E01477E0194480B
+  PACKAGE_UPLOADER_VERSION: 3.2.10
+
+jobs:
+  build-gdk:
+    name: Windows GDK package (.msixvc)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # No Steamworks and no Xbox services: this build only needs the standalone desktop feature set
+      # plus XStore (through the native addon built below) for the Expansion Pack.
+      - name: Build desktop web bundle
+        env:
+          VITE_DESKTOP: 'true'
+          VITE_STEAMWORKS: 'false'
+        run: npm run build
+
+      - name: Build XStore addon (gdk/store-addon)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'gdk-nuget.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'gdk-nuget'
+          $version = $env:GDK_VERSION
+          curl.exe --fail --location --retry 3 --silent --show-error --output $zip "https://api.nuget.org/v3-flatcontainer/microsoft.gdk.windows/$version/microsoft.gdk.windows.$version.nupkg"
+          if ($LASTEXITCODE -ne 0) { throw 'Microsoft.GDK.Windows NuGet download failed.' }
+          Expand-Archive $zip $dir
+          Remove-Item $zip
+
+          # native/<edition>/windows holds the headers and import libraries (e.g. XStore.h, xgameruntime.lib).
+          $native = Get-ChildItem (Join-Path $dir 'native') -Directory | Select-Object -First 1
+          $env:GDK_NATIVE_ROOT = (Join-Path $native.FullName 'windows') -replace '\\', '/'
+          $electron = (Get-Content node_modules/electron/package.json -Raw | ConvertFrom-Json).version
+
+          Push-Location gdk/store-addon
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed for gdk/store-addon.' }
+          npx node-gyp rebuild --target=$electron --arch=x64 --dist-url=https://electronjs.org/headers
+          if ($LASTEXITCODE -ne 0) { throw 'node-gyp build failed.' }
+          Pop-Location
+
+          New-Item -ItemType Directory -Force electron/native | Out-Null
+          Copy-Item gdk/store-addon/build/Release/gdk_store.node electron/native/
+
+      - name: Package Windows x64 (Electron)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # Store ID of the Expansion Pack add-on and the Product ID (in-app offer token) given to it in Partner Center.
+          GDK_EXPANSION_STORE_ID: ${{ vars.GDK_EXPANSION_STORE_ID }}
+          GDK_EXPANSION_OFFER_TOKEN: ${{ vars.GDK_EXPANSION_OFFER_TOKEN || 'glimmerdeep_expansion' }}
+        shell: pwsh
+        run: |
+          if (-not $env:GDK_EXPANSION_STORE_ID) { throw 'Missing required setting: GDK_EXPANSION_STORE_ID (Store ID of the Expansion Pack add-on).' }
+          npx electron-builder --win dir --x64 `
+            --config.extraMetadata.steamworks=false `
+            --config.extraMetadata.microsoftStore=true `
+            --config.extraMetadata.msStoreExpansionId=$env:GDK_EXPANSION_STORE_ID `
+            --config.extraMetadata.msStoreExpansionToken=$env:GDK_EXPANSION_OFFER_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw "electron-builder failed with exit code $LASTEXITCODE" }
+
+      - name: Install Microsoft GDK ${{ env.GDK_VERSION }}
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'gdk.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'gdk'
+          curl.exe --fail --location --retry 3 --silent --show-error --output $zip $env:GDK_URL
+          if ($LASTEXITCODE -ne 0) { throw 'GDK download failed.' }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:GDK_SHA256) { throw "GDK checksum mismatch: $hash" }
+          Expand-Archive $zip $dir
+          Remove-Item $zip
+
+          $log = Join-Path $env:RUNNER_TEMP 'gdk-install.log'
+          $proc = Start-Process (Join-Path $dir 'PGDK.exe') -ArgumentList '/q', '/norestart', '/log', $log -Wait -PassThru
+          # 3010 means success with a pending reboot, which is irrelevant for command-line tools.
+          if ($proc.ExitCode -notin 0, 3010) {
+            Get-Content $log -Tail 80
+            throw "GDK installer failed with exit code $($proc.ExitCode)"
+          }
+
+          # Steps run in fresh processes that miss the installer's machine-level changes, so wire them up explicitly.
+          $roots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) |
+            ForEach-Object { Join-Path $_ 'Microsoft GDK' } | Where-Object { Test-Path $_ }
+          $makepkg = Get-ChildItem $roots -Recurse -Filter makepkg.exe -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makepkg) { throw 'makepkg.exe not found after installing the GDK.' }
+          Write-Host "Using $($makepkg.FullName)"
+          Add-Content $env:GITHUB_PATH $makepkg.DirectoryName
+          [Environment]::GetEnvironmentVariables('Machine').GetEnumerator() |
+            Where-Object { $_.Key -like 'GameDK*' } |
+            ForEach-Object { Add-Content $env:GITHUB_ENV "$($_.Key)=$($_.Value)" }
+
+      - name: Create .msixvc with makepkg
+        shell: pwsh
+        env:
+          GDK_IDENTITY_NAME: ${{ vars.GDK_IDENTITY_NAME }}
+          GDK_IDENTITY_PUBLISHER: ${{ vars.GDK_IDENTITY_PUBLISHER }}
+          GDK_PUBLISHER_DISPLAY_NAME: ${{ vars.GDK_PUBLISHER_DISPLAY_NAME }}
+          GDK_STORE_ID: ${{ vars.GDK_STORE_ID }}
+          GDK_MSA_APP_ID: ${{ vars.GDK_MSA_APP_ID }}
+          GDK_TITLE_ID: ${{ vars.GDK_TITLE_ID }}
+          GDK_LEKB_BASE64: ${{ secrets.GDK_LEKB_BASE64 }}
+        run: ./.github/scripts/package-gdk.ps1
+
+      - name: Upload GDK package workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glimmerdeep-gdk-msixvc
+          path: |
+            gdk-build/out/*.msixvc
+            gdk-build/out/*.ekb
+            gdk-build/out/Validator_*.xml
+            gdk-build/layout.xml
+          if-no-files-found: error
+
+  submit-partner-center:
+    name: Submit to Partner Center (Package Uploader)
+    needs: build-gdk
+    if: (github.event_name == 'release' || inputs.submit) && vars.DISABLE_PARTNER_CENTER_UPLOAD != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download GDK package
+        uses: actions/download-artifact@v4
+        with:
+          name: glimmerdeep-gdk-msixvc
+          path: gdk-package
+
+      - name: Install Package Uploader ${{ env.PACKAGE_UPLOADER_VERSION }}
+        run: |
+          curl --fail --location --retry 3 --silent --show-error \
+            --output PackageUploader.zip \
+            "https://github.com/microsoft/PackageUploader/releases/download/v${PACKAGE_UPLOADER_VERSION}/PackageUploader.${PACKAGE_UPLOADER_VERSION}.linux-x64.zip"
+          unzip -q PackageUploader.zip -d package-uploader
+          chmod +x package-uploader/PackageUploader/PackageUploader
+
+      - name: Upload package to Partner Center
+        shell: pwsh
+        env:
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          # The Store ID of the game (a.k.a. Big ID), e.g. 9NXXXXXXXXXX.
+          PARTNER_CENTER_BIG_ID: ${{ vars.GDK_STORE_ID }}
+          PARTNER_CENTER_BRANCH: ${{ inputs.branch || vars.PARTNER_CENTER_BRANCH || 'Main' }}
+          PARTNER_CENTER_MARKET_GROUP: ${{ vars.PARTNER_CENTER_MARKET_GROUP || 'default' }}
+        run: |
+          foreach ($name in 'PARTNER_CENTER_TENANT_ID', 'PARTNER_CENTER_CLIENT_ID', 'PARTNER_CENTER_CLIENT_SECRET', 'PARTNER_CENTER_BIG_ID') {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing required setting: $name" }
+          }
+
+          function Find-One([string]$filter) {
+            $found = @(Get-ChildItem gdk-package -Recurse -Filter $filter)
+            if ($found.Count -ne 1) { throw "Expected exactly one '$filter' in gdk-package, found $($found.Count)." }
+            $found[0].FullName
+          }
+
+          $config = [ordered]@{
+            operationName              = 'UploadXvcPackage'
+            aadAuthInfo                = [ordered]@{
+              tenantId = $env:PARTNER_CENTER_TENANT_ID
+              clientId = $env:PARTNER_CENTER_CLIENT_ID
+            }
+            bigId                      = $env:PARTNER_CENTER_BIG_ID
+            branchFriendlyName         = $env:PARTNER_CENTER_BRANCH
+            marketGroupName            = $env:PARTNER_CENTER_MARKET_GROUP
+            deltaUpload                = $false
+            packageFilePath            = Find-One '*.msixvc'
+            gameAssets                 = [ordered]@{
+              ekbFilePath    = Find-One '*.ekb'
+              subValFilePath = Find-One 'Validator_*.xml'
+            }
+            minutesToWaitForProcessing = 60
+          }
+          $config | ConvertTo-Json -Depth 5 | Set-Content upload-xvc-package.json
+
+          ./package-uploader/PackageUploader/PackageUploader UploadXvcPackage `
+            -c upload-xvc-package.json -a AppSecret -s $env:PARTNER_CENTER_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { throw "Package Uploader failed with exit code $LASTEXITCODE" }

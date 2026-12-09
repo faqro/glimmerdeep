@@ -1,0 +1,15 @@
+{
+  "name": "glimmerdeep-gdk-store",
+  "version": "1.0.0",
+  "private": true,
+  "gypfile": false,
+  "description": "Node-API addon exposing the GDK XStore APIs (Microsoft Store add-on licensing and purchase) to Electron",
+  "license": "ISC",
+  "scripts": {
+    "build": "node-gyp rebuild"
+  },
+  "devDependencies": {
+    "node-addon-api": "^8.5.0",
+    "node-gyp": "^11.5.0"
+  }
+}

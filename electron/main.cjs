@@ -12,6 +12,39 @@ function parsePositiveInt(val) {
   return Number.isInteger(n) && n > 0 ? n : 0;
 }
 
+// Microsoft Store (GDK) build: the Expansion Pack is a durable add-on checked and sold through XStore.
+const isMicrosoftStore = pkg.microsoftStore === true || pkg.microsoftStore === 'true';
+const E_ABORT = -2147467260; // 0x80004004, returned when the purchase dialog is dismissed
+let gdkStore = null;
+
+function initGdkStore() {
+  if (!isMicrosoftStore) return;
+  try {
+    gdkStore = require('./native/gdk_store.node');
+    if (!gdkStore.isAvailable()) {
+      console.warn(
+        `[GDK] XStore unavailable (HRESULT 0x${(gdkStore.initResult >>> 0).toString(16)}); ` +
+          'the game must be launched from its installed Microsoft Store package.'
+      );
+    }
+  } catch (err) {
+    console.warn('[GDK] Failed to load the XStore addon:', err?.message || err);
+    gdkStore = null;
+  }
+}
+
+async function ownsExpansion() {
+  if (!gdkStore || !gdkStore.isAvailable()) return false;
+  const token = pkg.msStoreExpansionToken || 'glimmerdeep_expansion';
+  try {
+    const res = await gdkStore.hasAddOn(token);
+    return res.hr >= 0 && res.owned;
+  } catch (err) {
+    console.warn('[GDK] Add-on license query failed:', err?.message || err);
+    return false;
+  }
+}
+
 let steamClient = null;
 let currentLobby = null;
 let mainWindow = null;
@@ -136,6 +169,32 @@ function createWindow() {
 }
 
 ipcMain.handle('steam:isAvailable', () => Boolean(steamClient));
+
+ipcMain.handle('store:isAvailable', () => Boolean(gdkStore && gdkStore.isAvailable()));
+
+ipcMain.handle('store:hasAvatarDlc', () => ownsExpansion());
+
+ipcMain.handle('store:purchaseAvatarDlc', async () => {
+  const storeId = pkg.msStoreExpansionId;
+  if (!gdkStore || !gdkStore.isAvailable() || !storeId) {
+    return { unlocked: false, error: 'Store unavailable' };
+  }
+  if (await ownsExpansion()) return { unlocked: true };
+  try {
+    const { hr } = await gdkStore.purchase(String(storeId));
+    // Closing the confirmation dialog with [X] reports E_ABORT even after a completed purchase,
+    // so ownership is always re-checked; the license can take a moment to appear.
+    for (let attempt = 0; attempt < (hr >= 0 ? 5 : 1); attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (await ownsExpansion()) return { unlocked: true };
+    }
+    if (hr === E_ABORT) return { unlocked: false, cancelled: true };
+    return { unlocked: false, error: hr >= 0 ? 'Purchase pending' : 'Purchase failed' };
+  } catch (err) {
+    console.warn('[GDK] Purchase failed:', err?.message || err);
+    return { unlocked: false, error: 'Purchase failed' };
+  }
+});
 
 ipcMain.handle('steam:hasAvatarDlc', () => {
   if (!steamClient) return false;
@@ -524,6 +583,7 @@ enableSteamOverlayBeforeReady();
 
 app.whenReady().then(() => {
   initSteamworks();
+  initGdkStore();
   createWindow();
 
   app.on('activate', () => {

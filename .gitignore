@@ -20,6 +20,9 @@ dist-kaios
 release-electron
 release-artifacts
 steam-build
+gdk-build
+gdk/store-addon/build
+electron/native
 
 # KaiAds SDK loader, downloaded at build time (see .github/workflows/kaios-release.yml)
 kaios/vendor

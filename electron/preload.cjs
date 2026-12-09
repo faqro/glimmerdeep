@@ -5,10 +5,14 @@ const isSteamworks =
   pkg.steamworks === true ||
   pkg.steamworks === 'true' ||
   process.env.GLIMMERDEEP_STEAMWORKS === 'true';
+const isMicrosoftStore = pkg.microsoftStore === true || pkg.microsoftStore === 'true';
 
 contextBridge.exposeInMainWorld('glimmerdeepDesktop', {
   isDesktop: true,
   isSteamworks,
+  isMicrosoftStore,
+  storeHasAvatarDlc: () => ipcRenderer.invoke('store:hasAvatarDlc'),
+  storePurchaseAvatarDlc: () => ipcRenderer.invoke('store:purchaseAvatarDlc'),
   isAvailable: () => ipcRenderer.invoke('steam:isAvailable'),
   hasAvatarDlc: () => ipcRenderer.invoke('steam:hasAvatarDlc'),
   getPlayerName: () => ipcRenderer.invoke('steam:getPlayerName'),

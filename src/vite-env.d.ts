@@ -18,6 +18,9 @@ interface LeaderboardData {
 interface GlimmerdeepDesktopBridge {
   isDesktop: boolean;
   isSteamworks: boolean;
+  isMicrosoftStore?: boolean;
+  storeHasAvatarDlc?: () => Promise<boolean>;
+  storePurchaseAvatarDlc?: () => Promise<{ unlocked: boolean; cancelled?: boolean; error?: string }>;
   isAvailable: () => Promise<boolean>;
   hasAvatarDlc: () => Promise<boolean>;
   getPlayerName: () => Promise<string | null>;

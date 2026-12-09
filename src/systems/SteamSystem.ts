@@ -90,6 +90,11 @@ export function isVegaOsBuild(): boolean {
   return import.meta.env.VITE_VEGA_OS === 'true';
 }
 
+// Electron build packaged for the Microsoft Store (GDK); the Expansion Pack is sold through XStore.
+export function isMicrosoftStoreBuild(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.glimmerdeepDesktop?.isMicrosoftStore);
+}
+
 export function isSmartphoneControllerClientBuild(): boolean {
   if (isSteamworksBuild() || isVegaOsBuild() || isKaiOsBuild()) return false;
   if (import.meta.env.VITE_DESKTOP === 'true') return false;
@@ -102,7 +107,7 @@ export function isSmartphoneControllerClientBuild(): boolean {
 }
 
 export function isIapBuild(): boolean {
-  return isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild();
+  return isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild() || isMicrosoftStoreBuild();
 }
 
 interface AmazonIapPlugin {
@@ -243,7 +248,10 @@ class SteamSystem {
     // KaiOS has no paid expansion: skins and pets are gated one by one through the lootbox instead.
     if (isKaiOsBuild()) return true;
     if (hasAdminMasterUnlock()) return true;
-    return (isSteamworksBuild() || isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild()) && this._hasAvatarDlc;
+    return (
+      (isSteamworksBuild() || isGooglePlayBuild() || isAmazonBuild() || isVegaOsBuild() || isMicrosoftStoreBuild()) &&
+      this._hasAvatarDlc
+    );
   }
 
   public async refreshDlcStatus(): Promise<boolean> {
@@ -278,6 +286,14 @@ class SteamSystem {
           this._hasAvatarDlc =
             typeof localStorage !== 'undefined' && localStorage.getItem(`glimmerdeep_iap_${sku}`) === 'true';
         }
+      } catch {
+        this._hasAvatarDlc = false;
+      }
+      return this._hasAvatarDlc;
+    }
+    if (isMicrosoftStoreBuild()) {
+      try {
+        this._hasAvatarDlc = Boolean(await window.glimmerdeepDesktop?.storeHasAvatarDlc?.());
       } catch {
         this._hasAvatarDlc = false;
       }
@@ -357,6 +373,21 @@ class SteamSystem {
         };
       }
       return { unlocked: false, error: 'IAP unavailable' };
+    }
+    if (isMicrosoftStoreBuild()) {
+      try {
+        const res = await window.glimmerdeepDesktop?.storePurchaseAvatarDlc?.();
+        if (res?.unlocked) {
+          this._hasAvatarDlc = true;
+          return { unlocked: true };
+        }
+        return { unlocked: false, cancelled: Boolean(res?.cancelled), error: res?.error };
+      } catch (err) {
+        return {
+          unlocked: false,
+          error: err instanceof Error ? err.message : 'Microsoft Store error',
+        };
+      }
     }
     return { unlocked: false, error: 'IAP unavailable' };
   }

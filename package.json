@@ -38,7 +38,8 @@
       "!node_modules/phaser/src/**"
     ],
     "asarUnpack": [
-      "**/node_modules/steamworks.js/**"
+      "**/node_modules/steamworks.js/**",
+      "electron/native/**"
     ],
     "win": {
       "icon": "electron/icons/icon.ico",
