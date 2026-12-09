@@ -180,6 +180,13 @@ jobs:
           foreach ($name in 'PARTNER_CENTER_TENANT_ID', 'PARTNER_CENTER_CLIENT_ID', 'PARTNER_CENTER_CLIENT_SECRET', 'PARTNER_CENTER_BIG_ID') {
             if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing required setting: $name" }
           }
+          # Pasted secrets often carry a trailing newline or space, which Entra rejects.
+          $tenantId = $env:PARTNER_CENTER_TENANT_ID.Trim()
+          $clientId = $env:PARTNER_CENTER_CLIENT_ID.Trim()
+          $clientSecret = $env:PARTNER_CENTER_CLIENT_SECRET.Trim()
+          $guid = '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$'
+          if ($tenantId -notmatch $guid) { throw 'PARTNER_CENTER_TENANT_ID must be the Directory (tenant) ID GUID from Microsoft Entra ID.' }
+          if ($clientId -notmatch $guid) { throw 'PARTNER_CENTER_CLIENT_ID must be the Application (client) ID GUID of the Entra app registration.' }
 
           function Find-One([string]$filter) {
             $found = @(Get-ChildItem gdk-package -Recurse -Filter $filter)
@@ -190,8 +197,8 @@ jobs:
           $config = [ordered]@{
             operationName              = 'UploadXvcPackage'
             aadAuthInfo                = [ordered]@{
-              tenantId = $env:PARTNER_CENTER_TENANT_ID
-              clientId = $env:PARTNER_CENTER_CLIENT_ID
+              tenantId = $tenantId
+              clientId = $clientId
             }
             bigId                      = $env:PARTNER_CENTER_BIG_ID
             branchFriendlyName         = $env:PARTNER_CENTER_BRANCH
@@ -207,5 +214,5 @@ jobs:
           $config | ConvertTo-Json -Depth 5 | Set-Content upload-xvc-package.json
 
           ./package-uploader/PackageUploader/PackageUploader UploadXvcPackage `
-            -c upload-xvc-package.json -a AppSecret -s $env:PARTNER_CENTER_CLIENT_SECRET
+            -c upload-xvc-package.json -a AppSecret -s $clientSecret
           if ($LASTEXITCODE -ne 0) { throw "Package Uploader failed with exit code $LASTEXITCODE" }
