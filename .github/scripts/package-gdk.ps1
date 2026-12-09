@@ -77,6 +77,9 @@ Copy-Item (Join-Path $AppDir '*') $content -Recurse -Force
 # Debug symbols are not supported in MSIXVC payloads.
 Get-ChildItem $content -Recurse -Filter *.pdb | Remove-Item -Force
 Copy-Item 'gdk/assets/*.png' $content -Force
+# The Store build runs with steamworks=false, so the Steamworks SDK (including steam_api64.lib, which the
+# MSIXVC validator flags as a bad extension) is dead weight.
+Remove-Item (Join-Path $content 'resources/app.asar.unpacked/node_modules/steamworks.js') -Recurse -Force -ErrorAction SilentlyContinue
 
 # Xbox Live is not available without ID@Xbox, so its identifiers are opt-in.
 $optional = @("  <StoreId>$(Escape-Xml $storeId)</StoreId>")
