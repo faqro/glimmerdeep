@@ -1,5 +1,6 @@
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { settingsSystem } from '../systems/SettingsSystem';
+import { isTvDevice } from '../utils/TvDevice';
 
 export type NavDir = 'up' | 'down' | 'left' | 'right';
 export type VirtualButton = 'e' | 'space' | 'tab' | 'q' | 'esc' | 'prevSlot' | 'nextSlot' | 'chat';
@@ -34,6 +35,7 @@ export interface MobileHudState {
 }
 
 export function isMobileBuild(): boolean {
+  if (isTvDevice()) return false;
   if (import.meta.env.VITE_MOBILE === 'true') return true;
   if (typeof window !== 'undefined') {
     return new URLSearchParams(window.location.search).get('mobile') === 'true';

@@ -8,6 +8,7 @@ import { ROOM_TEMPLATES } from '../data/roomTemplates';
 import { WEAPONS } from '../data/weapons';
 import { SoundSystem } from '../audio/SoundSystem';
 import { getHandheldViewportSize, isHandheldViewport } from '../utils/TvLayout';
+import { setNativeBackIntercept } from '../utils/TvDevice';
 import { isMobileBuild, isMobileMode, mobileInput } from '../mobile/MobileInput';
 import { kaiAds } from '../kaios/KaiAds';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
@@ -1118,9 +1119,11 @@ export class GameScene extends Phaser.Scene {
     };
     window.addEventListener('keydown', onWindowKeyDown);
     mobileInput.gameSceneActive = true;
+    setNativeBackIntercept(true);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       window.removeEventListener('keydown', onWindowKeyDown);
       mobileInput.gameSceneActive = false;
+      setNativeBackIntercept(false);
       mobileInput.gameplayActive = false;
       if (!isKaiOsBuild() && (this.scale.width !== 360 || this.scale.height !== 270)) {
         this.scale.setGameSize(360, 270);
@@ -3454,6 +3457,12 @@ export class GameScene extends Phaser.Scene {
     sprite.setCollideWorldBounds(true);
     this.enemyGroup.add(sprite);
     this.roomGroup.add(sprite);
+    if (!isBoss && defId !== 'tutorial_dummy') {
+      // Keep the physics body under one tile (16px) so enemies fit through 1-block gaps.
+      const body = sprite.body as Phaser.Physics.Arcade.Body;
+      const maxPx = 12 / sprite.scaleX;
+      body.setSize(Math.min(sprite.width, maxPx), Math.min(sprite.height, maxPx), true);
+    }
 
     const mod = this.floor.modifier;
     let speed = def.speed;

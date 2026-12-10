@@ -29,6 +29,7 @@ In consideration:
 npm install
 npm run dev          # Web / PWA dev server
 npm run dev:mobile   # Mobile layout dev server
+npm run dev:tv       # TV layout dev server (16:9 canvas, remote/D-pad navigation: arrows, Enter, Esc)
 npm run dev:kaios    # KaiOS dev server (open /kaios.html)
 npm run build        # Typecheck + production web build
 npm run build:mobile # Typecheck + Capacitor mobile build
@@ -86,7 +87,6 @@ Configure these under **Settings → Secrets and variables → Actions → Secre
 | `PARTNER_CENTER_TENANT_ID` | Directory (tenant) ID of the Microsoft Entra ID tenant linked to your Partner Center account. |
 | `PARTNER_CENTER_CLIENT_ID` | Application (client) ID of the Entra app registration used by Package Uploader. |
 | `PARTNER_CENTER_CLIENT_SECRET` | Client secret of that app registration. |
-| `GDK_LEKB_BASE64` | *(Optional)* Base64-encoded key from `makepkg genkey /ekb package.lekb`. When set, the package is encrypted with `/lk` (stable key, enables delta uploads); otherwise `/l` (unique key) is used. |
 
 ### Android Signing (Shared by Standalone, Google Play, Amazon Fire, Amazon Fire TV)
 | Secret | Description |
@@ -139,7 +139,6 @@ Configure these under **Settings → Secrets and variables → Actions → Varia
 | `GDK_STORE_ID` | `microsoft-store-release.yml` | *(required)* | Store ID of the game (e.g. `9NXXXXXXXXXX`); written to `MicrosoftGame.config` (XStore needs it) and used as the Package Uploader `bigId`. |
 | `GDK_EXPANSION_STORE_ID` | `microsoft-store-release.yml` | *(required)* | Store ID of the Expansion Pack durable add-on; passed to `XStoreShowPurchaseUIAsync`. |
 | `GDK_EXPANSION_OFFER_TOKEN` | `microsoft-store-release.yml` | `glimmerdeep_expansion` | Product ID given to the add-on in Partner Center; matched against `XStoreAddonLicense.inAppOfferToken` to detect ownership. |
-| `GDK_MSA_APP_ID` / `GDK_TITLE_ID` | `microsoft-store-release.yml` | *(none)* | The **MSA app ID** and **Xbox Title ID** from the Identity page. Set both or neither (the config requires them together). The build still uses no Xbox services. The Package Family Name, Package SID, Xbox SCID and legacy product ID are not needed. |
 | `PARTNER_CENTER_BRANCH` | `microsoft-store-release.yml` | `Main` | Partner Center branch that packages are uploaded to. |
 | `PARTNER_CENTER_MARKET_GROUP` | `microsoft-store-release.yml` | `default` | Partner Center market group (case sensitive). |
 | `DISABLE_PARTNER_CENTER_UPLOAD` | `microsoft-store-release.yml` | `false` | Set to `true` to skip the Package Uploader step (even on releases or with *submit* checked) while still building the downloadable `glimmerdeep-gdk-msixvc` artifact, e.g. before the Entra app is set up or for manual Partner Center uploads. |
@@ -189,7 +188,7 @@ The Windows build is the standalone Electron app (no Steamworks) wrapped with `g
 - **Expansion Pack (XStore)**: Create a **Durable** add-on in Partner Center (without a package), set its *Product ID* to `glimmerdeep_expansion` (or match `GDK_EXPANSION_OFFER_TOKEN`) and copy its Store ID into `GDK_EXPANSION_STORE_ID`. The workflow compiles `gdk/store-addon/` (a Node-API addon using the `Microsoft.GDK.Windows` NuGet headers and `xgameruntime.lib`) against Electron and bundles it as `electron/native/gdk_store.node`. At runtime `electron/main.cjs` calls `XStoreQueryAddOnLicensesAsync` to detect ownership and `XStoreShowPurchaseUIAsync` to sell the add-on; the renderer treats it like the Play/Amazon IAP flow (skins/pets buy prompt and *Restore in-app purchases*). XStore only works from the installed Store package (it needs package identity and the Store ID), so test with `wdapp install` and a test account; running the loose Electron build leaves the expansion locked.
 - **Branding**: Shell images in `gdk/assets/` are generated from `electron/icons/icon-1024.png` (100/150/44/480 px logos and a 1920×1080 splash). Replace them for final art.
 - **Upload access**: Register an Entra ID application in the tenant linked to Partner Center, create a client secret, then in Partner Center go to **Account settings → User management → Microsoft Entra applications**, add the app and grant it **Read/Write** under *Publishing* for the product. The product and its branch must already exist (Package Uploader cannot create them).
-- **Package**: The workflow always uploads the `glimmerdeep-gdk-msixvc` artifact (`.msixvc`, `.ekb`, Submission Validator log, `layout.xml`). Review `Validator_*.xml` before certification; the Electron executable does not call GDK APIs, so some warnings are expected. Without `GDK_LEKB_BASE64` the package uses `/l` and cannot be sideloaded before upload; set the key (`makepkg genkey /ekb package.lekb`, then base64) to get test-installable packages (`wdapp install <file>.msixvc`).
+- **Package**: The workflow always uploads the `glimmerdeep-gdk-msixvc` artifact (`.msixvc`, `.ekb`, Submission Validator log, `layout.xml`). The package is built as **MSIXVC2** (`makepkg pack /msixvc2`, unencrypted, no EKB): an MSIXVC1 package installed fine with `wdapp install` but failed to launch (`0x800700C1`), while MSIXVC2 launches. Review `Validator_*.xml` before certification; the Electron executable does not call GDK APIs, so some warnings are expected. Test locally with `wdapp install <file>.msixvc`. Package Uploader hands MSIXVC2 uploads to the GDK's `makepkg.exe`, so the submit job runs on Windows with the GDK installed.
 - **Submission**: Package Uploader only uploads the package; publishing to a sandbox or certification is done in Partner Center. For a dry run, use *Run workflow* with *submit* unchecked, or set `DISABLE_PARTNER_CENTER_UPLOAD` to `true` to also skip the upload on releases.
 - **Local packaging**: Build the addon (set `GDK_NATIVE_ROOT` to the NuGet package's `native/<edition>/windows` folder with forward slashes, then in `gdk/store-addon` run `npm ci` and `npx node-gyp rebuild --target=<electron version> --arch=x64 --dist-url=https://electronjs.org/headers`) and copy `build/Release/gdk_store.node` to `electron/native/`. Then run `npx electron-builder --win dir --x64 --config.extraMetadata.steamworks=false --config.extraMetadata.microsoftStore=true --config.extraMetadata.msStoreExpansionId=<store id> --config.extraMetadata.msStoreExpansionToken=glimmerdeep_expansion`, set the `GDK_*` variables in your shell (with the GDK installed) and run `pwsh .github/scripts/package-gdk.ps1`.
 

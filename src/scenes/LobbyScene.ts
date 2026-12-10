@@ -6,7 +6,7 @@ import { inputSystem } from '../systems/InputSystem';
 import { net } from '../systems/MultiplayerSystem';
 import { isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
 import { getDailySeed } from '../utils/SeededGenerator';
-import { addScreenBackdrop, setupMenuViewport } from '../utils/TvLayout';
+import { addScreenBackdrop, isAndroidTvBuild, setupMenuViewport } from '../utils/TvLayout';
 
 export class LobbyScene extends Phaser.Scene {
   private playerRows: Phaser.GameObjects.Container[] = [];
@@ -27,6 +27,7 @@ export class LobbyScene extends Phaser.Scene {
   private connectTimedOut = false;
   private triedAlternateBackend = false;
   private switchNetBtn?: Phaser.GameObjects.BitmapText;
+  private onSwitchNetAction?: () => void;
   private unsubNav?: () => void;
   private unsubBtn?: () => void;
 
@@ -133,14 +134,15 @@ export class LobbyScene extends Phaser.Scene {
 
     if (net.mode === 'client') {
       this.switchNetBtn = addPixelText(this, 180, 226, '', 8, 0x66ffd9, 0.5, 0.5);
-      this.switchNetBtn.setInteractive({ useHandCursor: true }).on('pointerdown', () => {
+      this.onSwitchNetAction = () => {
         const next = net.signalingBackend === 'nostr' ? 'mqtt' : 'nostr';
         this.connectTimedOut = false;
         net.reconnectClientWithBackend(next);
         net.broadcastLobbySelf(this.isReady);
         SoundSystem.playPickup();
         this.refreshPlayers();
-      });
+      };
+      this.switchNetBtn.setInteractive({ useHandCursor: true }).on('pointerdown', this.onSwitchNetAction);
 
       const initialBackend = net.signalingBackend;
       this.time.delayedCall(8000, () => {
@@ -213,17 +215,22 @@ export class LobbyScene extends Phaser.Scene {
       this.actionTxt = readyTxt;
       this.actionBtnGroup.push(readyBtn, readyTxt);
     }
-    if (isMobileMode()) {
+    if (isMobileMode() || isAndroidTvBuild()) {
       this.refreshMobileFocus();
     }
   }
 
   private handleMobileNav(dir: NavDir): void {
     SoundSystem.playSwing();
-    if (dir === 'up' || dir === 'down') {
-      this.mobileFocusIndex = this.mobileFocusIndex === 0 ? 2 : 0;
+    const hasSwitch = !!this.switchNetBtn?.active;
+    if (dir === 'up') {
+      if (this.mobileFocusIndex === 3) this.mobileFocusIndex = 0;
+      else if (this.mobileFocusIndex !== 0) this.mobileFocusIndex = hasSwitch ? 3 : 0;
+    } else if (dir === 'down') {
+      if (this.mobileFocusIndex === 0) this.mobileFocusIndex = hasSwitch ? 3 : 2;
+      else if (this.mobileFocusIndex === 3) this.mobileFocusIndex = 2;
     } else if (dir === 'left' || dir === 'right') {
-      if (this.mobileFocusIndex === 0) this.mobileFocusIndex = 2;
+      if (this.mobileFocusIndex === 0 || this.mobileFocusIndex === 3) this.mobileFocusIndex = 2;
       else this.mobileFocusIndex = this.mobileFocusIndex === 1 ? 2 : 1;
     }
     this.refreshMobileFocus();
@@ -237,12 +244,14 @@ export class LobbyScene extends Phaser.Scene {
     if (btn !== 'e' && btn !== 'space') return;
     if (this.mobileFocusIndex === 0) this.onCopyAction();
     else if (this.mobileFocusIndex === 1) this.onBackAction();
+    else if (this.mobileFocusIndex === 3) this.onSwitchNetAction?.();
     else this.onMainAction?.();
   }
 
   private refreshMobileFocus(): void {
-    if (!isMobileMode() && inputSystem.controlType !== 'gamepad') return;
+    if (!isMobileMode() && !isAndroidTvBuild() && inputSystem.controlType !== 'gamepad') return;
     this.copyBtn.setTint(this.mobileFocusIndex === 0 ? 0xffe066 : 0x66ffd9);
+    this.switchNetBtn?.setTint(this.mobileFocusIndex === 3 ? 0xffe066 : 0x66ffd9);
     if (this.backBtn && this.backTxt) {
       this.backBtn.setTexture(this.mobileFocusIndex === 1 ? 'ui_btn_hover' : 'ui_btn');
       this.backTxt.setTint(this.mobileFocusIndex === 1 ? 0xffe066 : 0xffffff);

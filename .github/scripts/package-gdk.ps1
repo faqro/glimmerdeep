@@ -10,8 +10,6 @@
   environment so the same script runs locally and in CI:
     GDK_IDENTITY_NAME, GDK_IDENTITY_PUBLISHER, GDK_PUBLISHER_DISPLAY_NAME   (required)
     GDK_STORE_ID      Required: XStore (add-on licensing and purchase) only works with a Store ID.
-    GDK_MSA_APP_ID, GDK_TITLE_ID                                            (optional)
-    GDK_LEKB_BASE64   Base64 `makepkg genkey` key; when set the package uses `/lk` instead of `/l`.
 #>
 [CmdletBinding()]
 param(
@@ -81,10 +79,9 @@ Copy-Item 'gdk/assets/*.png' $content -Force
 # MSIXVC validator flags as a bad extension) is dead weight.
 Remove-Item (Join-Path $content 'resources/app.asar.unpacked/node_modules/steamworks.js') -Recurse -Force -ErrorAction SilentlyContinue
 
-# Xbox Live is not available without ID@Xbox, so its identifiers are opt-in.
+# Without ID@Xbox the game must not declare MSAAppId/TitleId/ExtendedAttributeList: Xbox sign-in fails at
+# launch (0x80004005) and certification rejects it. StoreId alone is enough for XStore.
 $optional = @("  <StoreId>$(Escape-Xml $storeId)</StoreId>")
-if ($env:GDK_MSA_APP_ID) { $optional += "  <MSAAppId>$(Escape-Xml ($env:GDK_MSA_APP_ID.Trim()))</MSAAppId>" }
-if ($env:GDK_TITLE_ID) { $optional += "  <TitleId>$(Escape-Xml ($env:GDK_TITLE_ID.Trim()))</TitleId>" }
 
 $tokens = @{
   IDENTITY_NAME          = $identityName
@@ -114,15 +111,8 @@ function Invoke-MakePkg {
 $layout = Join-Path $WorkDir 'layout.xml'
 Invoke-MakePkg genmap /f $layout /d $content
 
-$packArgs = @('pack', '/f', $layout, '/d', $content, '/pc', '/pd', $out, '/loggable', '/skipsymbolbundling')
-if ($env:GDK_LEKB_BASE64) {
-  $keyPath = Join-Path $WorkDir 'package.lekb'
-  [IO.File]::WriteAllBytes((Join-Path $repoRoot $keyPath), [Convert]::FromBase64String($env:GDK_LEKB_BASE64.Trim()))
-  $packArgs += @('/lk', $keyPath)
-} else {
-  $packArgs += '/l'
-}
-Invoke-MakePkg @packArgs
+# MSIXVC2 (unencrypted, no EKB). MSIXVC1 packages installed with wdapp fail to launch (0x800700C1) for this title.
+Invoke-MakePkg pack /msixvc2 /f $layout /d $content /pc /pd $out /loggable /skipsymbolbundling
 
 $package = Get-ChildItem $out -Filter *.msixvc
 if ($package.Count -ne 1) { throw "Expected exactly one .msixvc in '$out', found $($package.Count)." }

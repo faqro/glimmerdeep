@@ -14,6 +14,7 @@ import { net } from '../systems/MultiplayerSystem';
 import { filterProfanity, settingsSystem } from '../systems/SettingsSystem';
 import { isSteamworksBuild, steamSystem } from '../systems/SteamSystem';
 import { isFullscreenOptionAvailable } from '../utils/FullscreenSupport';
+import { isAndroidTvBuild } from '../utils/TvLayout';
 import { PlayerStateSnapshot, RoomData, ShopStockItem } from '../types/game';
 
 const KAIOS_HINT_NAMES: Partial<Record<GameAction, string>> = {
@@ -1050,7 +1051,10 @@ export class UIScene extends Phaser.Scene {
 
   private refreshPauseFocus(): void {
     const showFocus =
-      isMobileMode() || inputSystem.controlType === 'gamepad' || inputSystem.controlType === 'touch';
+      isMobileMode() ||
+      isAndroidTvBuild() ||
+      inputSystem.controlType === 'gamepad' ||
+      inputSystem.controlType === 'touch';
     this.pauseButtons.forEach((b, idx) => {
       const focused = showFocus && idx === this.pauseFocusIndex;
       b.bg.setTexture(focused ? 'ui_btn_hover' : 'ui_btn');
@@ -1061,7 +1065,10 @@ export class UIScene extends Phaser.Scene {
   private refreshShopFocus(): void {
     if (!this.shopFocusRing || !this.shopCloseTxt) return;
     const showFocus =
-      isMobileMode() || inputSystem.controlType === 'gamepad' || inputSystem.controlType === 'touch';
+      isMobileMode() ||
+      isAndroidTvBuild() ||
+      inputSystem.controlType === 'gamepad' ||
+      inputSystem.controlType === 'touch';
     if (!showFocus) {
       this.shopFocusRing.setVisible(false);
       this.shopCloseTxt.setTint(0xf49ac1);

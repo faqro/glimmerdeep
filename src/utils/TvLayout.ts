@@ -2,12 +2,13 @@ import Phaser from 'phaser';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { getKaiOsHeight, KAIOS_W } from '../kaios/KaiOsLayout';
 import { isMobileBuild, usesTouchShell } from '../mobile/MobileInput';
+import { isTvDevice } from './TvDevice';
 
 // "TV" mode doubles as the D-pad navigation mode (no pointer/keyboard menus, focus highlights). KaiOS
 // phones are D-pad driven too, so they share it; only the canvas shape differs (see isWideTvLayout).
 export function isAndroidTvBuild(): boolean {
   if (isKaiOsBuild()) return true;
-  if (import.meta.env.VITE_ANDROID_TV === 'true') return true;
+  if (import.meta.env.VITE_ANDROID_TV === 'true' || isTvDevice()) return true;
   if (typeof window !== 'undefined') {
     return new URLSearchParams(window.location.search).get('tv') === 'true';
   }

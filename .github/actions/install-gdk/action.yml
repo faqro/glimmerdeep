@@ -1,0 +1,37 @@
+name: Install Microsoft GDK
+description: Downloads and silently installs the pinned GDK (GDK_URL / GDK_SHA256 env vars) and exposes makepkg on PATH.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Microsoft GDK
+      shell: pwsh
+      run: |
+        $zip = Join-Path $env:RUNNER_TEMP 'gdk.zip'
+        $dir = Join-Path $env:RUNNER_TEMP 'gdk'
+        curl.exe --fail --location --retry 3 --silent --show-error --output $zip $env:GDK_URL
+        if ($LASTEXITCODE -ne 0) { throw 'GDK download failed.' }
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+        if ($hash -ne $env:GDK_SHA256) { throw "GDK checksum mismatch: $hash" }
+        Expand-Archive $zip $dir
+        Remove-Item $zip
+
+        $log = Join-Path $env:RUNNER_TEMP 'gdk-install.log'
+        $proc = Start-Process (Join-Path $dir 'PGDK.exe') -ArgumentList '/q', '/norestart', '/log', $log -Wait -PassThru
+        # 3010 means success with a pending reboot, which is irrelevant for command-line tools.
+        if ($proc.ExitCode -notin 0, 3010) {
+          Get-Content $log -Tail 80
+          throw "GDK installer failed with exit code $($proc.ExitCode)"
+        }
+
+        # Steps run in fresh processes that miss the installer's machine-level changes, so wire them up explicitly.
+        $roots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) |
+          ForEach-Object { Join-Path $_ 'Microsoft GDK' } | Where-Object { Test-Path $_ }
+        $makepkg = Get-ChildItem $roots -Recurse -Filter makepkg.exe -ErrorAction SilentlyContinue |
+          Sort-Object FullName -Descending | Select-Object -First 1
+        if (-not $makepkg) { throw 'makepkg.exe not found after installing the GDK.' }
+        Write-Host "Using $($makepkg.FullName)"
+        Add-Content $env:GITHUB_PATH $makepkg.DirectoryName
+        [Environment]::GetEnvironmentVariables('Machine').GetEnumerator() |
+          Where-Object { $_.Key -like 'GameDK*' } |
+          ForEach-Object { Add-Content $env:GITHUB_ENV "$($_.Key)=$($_.Value)" }

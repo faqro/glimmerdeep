@@ -92,36 +92,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "electron-builder failed with exit code $LASTEXITCODE" }
 
       - name: Install Microsoft GDK ${{ env.GDK_VERSION }}
-        shell: pwsh
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'gdk.zip'
-          $dir = Join-Path $env:RUNNER_TEMP 'gdk'
-          curl.exe --fail --location --retry 3 --silent --show-error --output $zip $env:GDK_URL
-          if ($LASTEXITCODE -ne 0) { throw 'GDK download failed.' }
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-          if ($hash -ne $env:GDK_SHA256) { throw "GDK checksum mismatch: $hash" }
-          Expand-Archive $zip $dir
-          Remove-Item $zip
-
-          $log = Join-Path $env:RUNNER_TEMP 'gdk-install.log'
-          $proc = Start-Process (Join-Path $dir 'PGDK.exe') -ArgumentList '/q', '/norestart', '/log', $log -Wait -PassThru
-          # 3010 means success with a pending reboot, which is irrelevant for command-line tools.
-          if ($proc.ExitCode -notin 0, 3010) {
-            Get-Content $log -Tail 80
-            throw "GDK installer failed with exit code $($proc.ExitCode)"
-          }
-
-          # Steps run in fresh processes that miss the installer's machine-level changes, so wire them up explicitly.
-          $roots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles) |
-            ForEach-Object { Join-Path $_ 'Microsoft GDK' } | Where-Object { Test-Path $_ }
-          $makepkg = Get-ChildItem $roots -Recurse -Filter makepkg.exe -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $makepkg) { throw 'makepkg.exe not found after installing the GDK.' }
-          Write-Host "Using $($makepkg.FullName)"
-          Add-Content $env:GITHUB_PATH $makepkg.DirectoryName
-          [Environment]::GetEnvironmentVariables('Machine').GetEnumerator() |
-            Where-Object { $_.Key -like 'GameDK*' } |
-            ForEach-Object { Add-Content $env:GITHUB_ENV "$($_.Key)=$($_.Value)" }
+        uses: ./.github/actions/install-gdk
 
       - name: Create .msixvc with makepkg
         shell: pwsh
@@ -130,9 +101,6 @@ jobs:
           GDK_IDENTITY_PUBLISHER: ${{ vars.GDK_IDENTITY_PUBLISHER }}
           GDK_PUBLISHER_DISPLAY_NAME: ${{ vars.GDK_PUBLISHER_DISPLAY_NAME }}
           GDK_STORE_ID: ${{ vars.GDK_STORE_ID }}
-          GDK_MSA_APP_ID: ${{ vars.GDK_MSA_APP_ID }}
-          GDK_TITLE_ID: ${{ vars.GDK_TITLE_ID }}
-          GDK_LEKB_BASE64: ${{ secrets.GDK_LEKB_BASE64 }}
         run: ./.github/scripts/package-gdk.ps1
 
       - name: Upload GDK package workflow artifact
@@ -150,8 +118,15 @@ jobs:
     name: Submit to Partner Center (Package Uploader)
     needs: build-gdk
     if: (github.event_name == 'release' || inputs.submit) && vars.DISABLE_PARTNER_CENTER_UPLOAD != 'true'
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # PackageUploader delegates MSIXVC2 uploads to the GDK's makepkg.exe.
+      - name: Install Microsoft GDK ${{ env.GDK_VERSION }}
+        uses: ./.github/actions/install-gdk
+
       - name: Download GDK package
         uses: actions/download-artifact@v4
         with:
@@ -159,12 +134,13 @@ jobs:
           path: gdk-package
 
       - name: Install Package Uploader ${{ env.PACKAGE_UPLOADER_VERSION }}
+        shell: pwsh
         run: |
-          curl --fail --location --retry 3 --silent --show-error \
-            --output PackageUploader.zip \
-            "https://github.com/microsoft/PackageUploader/releases/download/v${PACKAGE_UPLOADER_VERSION}/PackageUploader.${PACKAGE_UPLOADER_VERSION}.linux-x64.zip"
-          unzip -q PackageUploader.zip -d package-uploader
-          chmod +x package-uploader/PackageUploader/PackageUploader
+          $zip = Join-Path $env:RUNNER_TEMP 'PackageUploader.zip'
+          curl.exe --fail --location --retry 3 --silent --show-error --output $zip "https://github.com/microsoft/PackageUploader/releases/download/v$env:PACKAGE_UPLOADER_VERSION/PackageUploader.$env:PACKAGE_UPLOADER_VERSION.win-x64.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'Package Uploader download failed.' }
+          Expand-Archive $zip package-uploader
+          Remove-Item $zip
 
       - name: Upload package to Partner Center
         shell: pwsh
@@ -221,13 +197,12 @@ jobs:
             deltaUpload                = $false
             packageFilePath            = Find-One '*.msixvc'
             gameAssets                 = [ordered]@{
-              ekbFilePath    = Find-One '*.ekb'
               subValFilePath = Find-One 'Validator_*.xml'
             }
             minutesToWaitForProcessing = 60
           }
           $config | ConvertTo-Json -Depth 5 | Set-Content upload-xvc-package.json
 
-          ./package-uploader/PackageUploader/PackageUploader UploadXvcPackage `
+          ./package-uploader/PackageUploader/PackageUploader.exe UploadXvcPackage `
             -c upload-xvc-package.json -a AppSecret -s $clientSecret
           if ($LASTEXITCODE -ne 0) { throw "Package Uploader failed with exit code $LASTEXITCODE" }
