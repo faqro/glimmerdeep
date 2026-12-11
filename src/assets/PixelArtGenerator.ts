@@ -1760,6 +1760,23 @@ export class PixelArtGenerator {
         ],
         pal: { o: '#100d24', Y: '#ffb326', C: '#6ef3ff' },
       },
+      item_umbral_lance: {
+        rows: [
+          '..........oo....',
+          '.........oLLo...',
+          '........oLLwLo..',
+          '.......oLLwLo...',
+          '......oPPwLo....',
+          '.....oPPDPo.....',
+          '....oPPDPo......',
+          '...oPDDPo.......',
+          '..oDDDPo........',
+          '.oDDDoo.........',
+          'oDDDo...........',
+          '.oo.............',
+        ],
+        pal: { o: '#100d24', L: '#d8bfff', w: '#ffffff', P: '#8b5cf6', D: '#4c1d95' },
+      },
       item_black_staff: {
         rows: [
           '.....oooo.......',

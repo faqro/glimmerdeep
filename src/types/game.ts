@@ -74,6 +74,7 @@ export type WeaponStyle =
   | 'fan_spread'
   | 'flamethrower'
   | 'lightning_horn'
+  | 'lance_charge'
   | 'necromancy_staff'
   | 'beam_prism';
 

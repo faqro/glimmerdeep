@@ -132,6 +132,7 @@ interface ActiveEnemy {
   iceHits?: number;
   iceGfx?: Phaser.GameObjects.Graphics;
   bubbledMs: number;
+  timeFrozenMs?: number;
   bubbleGfx?: Phaser.GameObjects.Graphics;
   bubbleDriftVx?: number;
   bubbleDriftVy?: number;
@@ -206,6 +207,7 @@ interface ActiveProjectile {
   freezes?: boolean;
   bubbles: boolean;
   bubbled?: boolean;
+  frozenMs?: number;
   bubbleGfx?: Phaser.GameObjects.Graphics;
   burns: boolean;
   cometBoost?: boolean;
@@ -552,6 +554,15 @@ export class GameScene extends Phaser.Scene {
     return false;
   }
   private dodgeMs = 0;
+  // Umbral Lance charge (replaces the dash while the lance is held)
+  private lanceChargeMs = 0;
+  private lanceAngle = 0;
+  private lanceHitUids = new Set<string>();
+  private lanceImpaled = new Set<ActiveEnemy>();
+  private lanceStabMs = 0;
+  private lanceTrail: Array<{ x: number; y: number }> = [];
+  private lanceGfx?: Phaser.GameObjects.Graphics;
+  private remoteLances = new Map<string, { msLeft: number; angle: number; trail: Array<{ x: number; y: number }>; gfx: Phaser.GameObjects.Graphics }>();
   private dodgeVx = 0;
   private dodgeVy = 0;
   private spikePinnedMs = 0;
@@ -1002,6 +1013,13 @@ export class GameScene extends Phaser.Scene {
     this.ui.setSkipTutorialHandler(this.isTutorial ? () => this.skipTutorial() : undefined);
     this.ui.setPauseChangeHandler((paused) => {
       this.paused = paused;
+      // Only a solo run can truly pause; online peers keep simulating.
+      const freeze = paused && net.mode === 'solo';
+      if (freeze) this.physics.world.pause();
+      else this.physics.world.resume();
+      this.time.paused = freeze;
+      if (freeze) this.tweens.pauseAll();
+      else this.tweens.resumeAll();
     });
     this.ui.setSpectateHandlers(
       () => this.cycleSpectateTarget(-1),
@@ -1848,6 +1866,7 @@ export class GameScene extends Phaser.Scene {
     if ((e.windSlowMs ?? 0) > 0) st.windSlowMs = Math.round(e.windSlowMs ?? 0);
     if ((e.frozenMs ?? 0) > 0) st.frozenMs = Math.round(e.frozenMs ?? 0);
     if (e.bubbledMs > 0) st.bubbledMs = Math.round(e.bubbledMs);
+    if ((e.timeFrozenMs ?? 0) > 0) st.timeFrozenMs = Math.round(e.timeFrozenMs ?? 0);
     return st;
   }
 
@@ -1857,6 +1876,7 @@ export class GameScene extends Phaser.Scene {
     if (st.burningMs && st.burningMs > e.burningMs) e.burningMs = st.burningMs;
     if (st.frostSlowMs && st.frostSlowMs > (e.frostSlowMs ?? 0)) e.frostSlowMs = st.frostSlowMs;
     if (st.windSlowMs && st.windSlowMs > (e.windSlowMs ?? 0)) e.windSlowMs = st.windSlowMs;
+    if (!e.isBoss && st.timeFrozenMs && st.timeFrozenMs > (e.timeFrozenMs ?? 0)) e.timeFrozenMs = st.timeFrozenMs;
     if (!e.isBoss) {
       if (st.frozenMs && st.frozenMs > (e.frozenMs ?? 0)) {
         e.frozenMs = st.frozenMs;
@@ -3841,7 +3861,8 @@ export class GameScene extends Phaser.Scene {
       d.gfx.clear();
       const isGateClosed = locked || (Boolean(d.isBossGate) && !this.areAllLevel7ChambersCleared());
       if (isGateClosed) {
-        d.gfx.setDepth(7);
+        // Y-sorted like blocks and crates: the player is drawn in front of the gate when below it and behind when above
+        d.gfx.setDepth(6 + (d.y + d.h / 2) / 1000);
         const x0 = Math.round(d.x - d.w / 2);
         const y0 = Math.round(d.y - d.h / 2);
         const w = Math.round(d.w);
@@ -3922,6 +3943,223 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // Umbral Lance: a short, fast charge that skewers every enemy it passes through. Costs 1 stamina and 1 durability, then a 0.5s cooldown.
+  private tryLanceCharge(angle: number): boolean {
+    if (this.attackCooldownMs > 0 || this.dodgeMs > 0 || this.playerState.downed) return false;
+    const slot = this.playerState.activeSlot;
+    const item = this.playerState.inventory[slot];
+    if (!item || item.id !== 'umbral_lance') return false;
+    const w = WEAPONS.umbral_lance;
+    if (this.playerState.stamina < w.staminaCost) {
+      this.ui.showToast('Not enough stamina!', '#ff5d8f');
+      return false;
+    }
+    this.playerState.stamina -= w.staminaCost;
+    const chargeMs = 240;
+    // The charge is a dash: dash-distance buffs apply to it
+    const speed = 400 * StatusEffectManager.getDodgeDistanceMultiplier(this.playerState.statusEffects);
+    this.playerState.aimAngle = angle;
+    this.lanceAngle = angle;
+    this.lanceChargeMs = chargeMs;
+    this.lanceHitUids.clear();
+    this.lanceImpaled.clear();
+    this.lanceStabMs = 0;
+    this.lanceTrail = [];
+    this.dodgeMs = chargeMs;
+    this.dodgeVx = Math.cos(angle) * speed;
+    this.dodgeVy = Math.sin(angle) * speed;
+    // The 0.5s cooldown starts when the charge ends
+    this.attackCooldownMs = w.cooldownMs + chargeMs;
+    // Flying over lava, acid and spike grates is harmless for the whole charge
+    this.grappleFlightUntil.set(this.playerSprite, this.time.now + chargeMs + 40);
+    if (Math.cos(angle) !== 0) {
+      this.playerState.flipX = Math.cos(angle) < 0;
+      this.playerSprite.setFlipX(this.playerState.flipX);
+    }
+    SoundSystem.playWeaponStab();
+    SoundSystem.playDodge();
+    this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0xc4a1ff, 8);
+    // Dash-triggered artifacts (Tiny Comet) fire on the charge just like on a normal dash
+    const cometIdx = hasArtifact(this.playerState.inventory, 'tiny_comet');
+    if (cometIdx !== -1) {
+      consumeUse(this.playerState.inventory, cometIdx, 1);
+      this.cometTrailActiveMs = chargeMs;
+      this.cometTrailAccumMs = 20;
+      this.broadcastItemFx('tiny_comet');
+    }
+    this.cameras.main.shake(260, 0.012);
+    const broke = consumeUse(this.playerState.inventory, slot, 1);
+    if (broke) {
+      SoundSystem.playBreak();
+      this.ui.showToast(`${w.name} broke!`, '#ffe066');
+    }
+    net.broadcastAttack({
+      peerId: this.playerState.id,
+      gx: this.currentRoom.gx,
+      gy: this.currentRoom.gy,
+      x: this.playerSprite.x,
+      y: this.playerSprite.y,
+      angle,
+      weaponId: 'umbral_lance',
+    });
+    return true;
+  }
+
+  private updateLanceCharge(delta: number): void {
+    this.lanceChargeMs = Math.max(0, this.lanceChargeMs - delta);
+    const w = WEAPONS.umbral_lance;
+    const a = this.lanceAngle;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    const px = this.playerSprite.x;
+    const py = this.playerSprite.y;
+
+    const headX = px + cos * 12;
+    const headY = py + sin * 12;
+    const tipU = 34; // enemies speared head-on ride on the lance tip
+    for (const e of [...this.activeEnemies]) {
+      if (!e.sprite.active || this.lanceHitUids.has(e.uid)) continue;
+      const dx = e.sprite.x - px;
+      const dy = e.sprite.y - py;
+      const u = dx * cos + dy * sin;
+      const v = -dx * sin + dy * cos;
+      const half = e.isBoss ? 14 : 8;
+      if (u >= 2 && u <= 44 && Math.abs(v) <= half) {
+        // Directly in front: skewered. Regular enemies are carried on the tip and keep being stabbed; bosses just take the hit
+        this.lanceHitUids.add(e.uid);
+        this.spawnParticles(e.sprite.x, e.sprite.y, 0xc4a1ff, 6);
+        this.damageEnemy(e, w.damage, e.isBoss ? a : undefined);
+        if (!e.isBoss && e.sprite.active) this.lanceImpaled.add(e);
+        this.cameras.main.shake(100, 0.01);
+      } else if (u >= -4 && u <= 46 && Math.abs(v) <= (e.isBoss ? 30 : 24)) {
+        // Slightly off to one side: thrown out in that direction
+        this.lanceHitUids.add(e.uid);
+        this.spawnParticles(e.sprite.x, e.sprite.y, 0xc4a1ff, 4);
+        const sideA = a + (v > 0 ? Math.PI / 2 : -Math.PI / 2);
+        this.damageEnemy(e, 1, sideA);
+        if (e.sprite.active && !e.isBoss) {
+          const nx = Phaser.Math.Clamp(e.sprite.x + Math.cos(sideA) * 12, 22, Math.max(22, this.roomWidthPx - 22));
+          const ny = Phaser.Math.Clamp(e.sprite.y + Math.sin(sideA) * 12, 22, Math.max(22, this.roomHeightPx - 22));
+          if (!this.isPointInSolidWall(nx, ny)) e.sprite.setPosition(nx, ny);
+        }
+        this.cameras.main.shake(70, 0.006);
+      }
+    }
+    this.hitNyarlathotepArm(headX, headY, 18, w.damage);
+
+    // The lance smashes any crate its head runs into
+    for (const obj of [...this.crateGroup.getChildren()]) {
+      const cs = obj as Phaser.Physics.Arcade.Sprite;
+      if (!cs.active) continue;
+      const cu = (cs.x - px) * cos + (cs.y - py) * sin;
+      const cv = -(cs.x - px) * sin + (cs.y - py) * cos;
+      if (cu >= 0 && cu <= 48 && Math.abs(cv) <= 12) this.smashCrate(cs);
+    }
+
+    // Carry the impaled enemies along with the tip and stab them repeatedly
+    this.lanceStabMs += delta;
+    const stab = this.lanceStabMs >= 70;
+    if (stab) this.lanceStabMs -= 70;
+    for (const e of [...this.lanceImpaled]) {
+      if (!e.sprite.active) {
+        this.lanceImpaled.delete(e);
+        continue;
+      }
+      const cx = Phaser.Math.Clamp(px + cos * tipU, 22, Math.max(22, this.roomWidthPx - 22));
+      const cy = Phaser.Math.Clamp(py + sin * tipU, 22, Math.max(22, this.roomHeightPx - 22));
+      if (!this.isPointInSolidWall(cx, cy)) {
+        e.sprite.setPosition(cx, cy);
+        this.sendEnemyMove(e, cx, cy);
+      }
+      e.sprite.setVelocity(0, 0);
+      if (stab) {
+        this.spawnParticles(e.sprite.x, e.sprite.y, 0xd8bfff, 2);
+        this.damageEnemy(e, 1);
+        if (!e.sprite.active) this.lanceImpaled.delete(e);
+      }
+    }
+
+    this.lanceTrail.push({ x: px, y: py });
+    if (this.lanceTrail.length > 7) this.lanceTrail.shift();
+
+    if (!this.lanceGfx?.active) this.lanceGfx = this.add.graphics().setDepth(12);
+    const g = this.lanceGfx;
+    g.clear();
+    this.drawLanceShape(g, px, py, a, this.lanceTrail);
+
+    if (this.lanceChargeMs <= 0) this.endLanceCharge(true);
+  }
+
+  private drawLanceShape(g: Phaser.GameObjects.Graphics, px: number, py: number, a: number, trail: Array<{ x: number; y: number }>): void {
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    // Local (u forward, v sideways) to world
+    const pt = (x: number, y: number, u: number, v: number) => ({ x: x + cos * u - sin * v, y: y + sin * u + cos * v });
+    const poly = (x: number, y: number, pts: Array<[number, number]>, color: number, alpha: number) => {
+      const p = pts.map(([u, v]) => {
+        const q = pt(x, y, u, v);
+        return new Phaser.Math.Vector2(q.x, q.y);
+      });
+      g.fillStyle(color, alpha);
+      g.fillPoints(p, true);
+    };
+
+    // Speed streaks behind the charge
+    for (const v of [-7, -3.5, 0, 3.5, 7]) {
+      const len = 16 + Math.abs(v) * -1 + 10;
+      const s = pt(px, py, -8, v);
+      const e = pt(px, py, -8 - len, v);
+      g.lineStyle(1.4, 0xb48cff, 0.5 - Math.abs(v) * 0.03);
+      g.lineBetween(s.x, s.y, e.x, e.y);
+    }
+    // Fading afterimages of the lance head along the path
+    trail.forEach((t, i) => {
+      const k = (i + 1) / trail.length;
+      poly(t.x, t.y, [[26, 3.2], [44, 0], [26, -3.2]], 0x8b5cf6, 0.18 * k);
+    });
+    // The lance: tapered shaft, collar, then a long needle-sharp head
+    poly(px, py, [[-6, 1.8], [24, 1.2], [24, -1.2], [-6, -1.8]], 0x4c1d95, 1);
+    poly(px, py, [[-6, -0.2], [24, -0.2], [24, -1.0], [-6, -1.6]], 0x8b5cf6, 0.9);
+    poly(px, py, [[22, 3.6], [27, 3.6], [27, -3.6], [22, -3.6]], 0xc4a1ff, 1);
+    poly(px, py, [[27, 3.4], [48, 0], [27, -3.4]], 0xd8bfff, 1);
+    poly(px, py, [[27, 0.1], [48, 0], [27, 1.6]], 0x8b5cf6, 0.55);
+    const tipA = pt(px, py, 27, 3.4);
+    const tipB = pt(px, py, 48, 0);
+    const tipC = pt(px, py, 27, -3.4);
+    g.lineStyle(1, 0xffffff, 0.95);
+    g.lineBetween(tipA.x, tipA.y, tipB.x, tipB.y);
+    g.lineBetween(tipC.x, tipC.y, tipB.x, tipB.y);
+    // Glint at the tip
+    g.fillStyle(0xffffff, 0.9);
+    g.fillCircle(tipB.x, tipB.y, 1.4);
+  }
+
+  private updateRemoteLances(delta: number): void {
+    for (const [id, rl] of this.remoteLances) {
+      rl.msLeft -= delta;
+      const rs = this.remoteSprites.get(id);
+      if (rl.msLeft <= 0 || !rs?.sprite.active) {
+        rl.gfx.destroy();
+        this.remoteLances.delete(id);
+        continue;
+      }
+      rl.trail.push({ x: rs.sprite.x, y: rs.sprite.y });
+      if (rl.trail.length > 7) rl.trail.shift();
+      rl.gfx.clear();
+      this.drawLanceShape(rl.gfx, rs.sprite.x, rs.sprite.y, rl.angle, rl.trail);
+    }
+  }
+
+  private endLanceCharge(grantInvuln = false): void {
+    // A quarter second of invulnerability right after the charge
+    if (grantInvuln) this.invulnMs = Math.max(this.invulnMs, 250);
+    this.lanceChargeMs = 0;
+    this.lanceImpaled.clear();
+    this.lanceTrail = [];
+    this.lanceHitUids.clear();
+    this.lanceGfx?.clear();
+  }
+
   private handlePrimaryAttack(): void {
     if (this.attackCooldownMs > 0 || this.dodgeMs > 0) return;
     const item = this.playerState.inventory[this.playerState.activeSlot];
@@ -3960,6 +4198,10 @@ export class GameScene extends Phaser.Scene {
       const w = WEAPONS[item.id];
       if (w.style === 'beam_prism' || w.style === 'flamethrower') {
         // Continuous stream/beam is handled while holding the shoot button in update()
+        return;
+      }
+      if (w.style === 'lance_charge') {
+        this.tryLanceCharge(angle);
         return;
       }
       if (w.staminaCost > 0) {
@@ -4614,7 +4856,7 @@ export class GameScene extends Phaser.Scene {
       this.ui.showToast('Blink!', '#c084fc');
     } else if (item.id === 'grappling_hook') {
       const aimAngle = this.getAimAngle();
-      let bestEnemy: ActiveEnemy | null = null;
+      let bestEnemy = null as ActiveEnemy | null;
       let bestScore = Infinity;
       for (const e of this.activeEnemies) {
         if (!e.sprite.active) continue;
@@ -4626,6 +4868,13 @@ export class GameScene extends Phaser.Scene {
           bestScore = d + diff * 40;
           bestEnemy = e;
         }
+      }
+      // An enemy right next to the player is not a grapple target: the hook flies on to the first wall and hits everything in its path
+      if (
+        bestEnemy &&
+        Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, bestEnemy.sprite.x, bestEnemy.sprite.y) < 40
+      ) {
+        bestEnemy = null;
       }
       const targetAngle = bestEnemy
         ? Phaser.Math.Angle.Between(this.playerSprite.x, this.playerSprite.y, bestEnemy.sprite.x, bestEnemy.sprite.y)
@@ -4669,15 +4918,47 @@ export class GameScene extends Phaser.Scene {
       SoundSystem.setGrappleReelActive(true);
 
       this.invulnMs = Math.max(this.invulnMs, 400);
+      // Constant pull speed (1000 px/s) so long and short grapples move equally fast
+      const pullDist = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, destX, destY);
+      const startX = this.playerSprite.x;
+      const startY = this.playerSprite.y;
+      const pullMs = Math.max(30, Math.round(pullDist));
+      this.grappleFlightUntil.set(this.playerSprite, this.time.now + pullMs + 40);
+      const pathHit = new Set<ActiveEnemy>();
+      const pathRadius = (e: ActiveEnemy) => (e.isBoss ? 18 : 14);
       this.tweens.add({
         targets: this.playerSprite,
         x: destX,
         y: destY,
-        duration: 110,
-        ease: 'Quad.easeOut',
+        duration: pullMs,
+        ease: 'Linear',
+        // Launched along a line (no enemy target): enemies are hit, and flash, as the player passes through them
+        onUpdate: () => {
+          if (bestEnemy) return;
+          for (const e of [...this.activeEnemies]) {
+            if (!e.sprite.active || pathHit.has(e)) continue;
+            if (Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y) <= pathRadius(e)) {
+              pathHit.add(e);
+              this.damageEnemy(e, 2, targetAngle);
+            }
+          }
+        },
         onComplete: () => {
           SoundSystem.setGrappleReelActive(false);
           const hitDirectEnemy = Boolean(bestEnemy);
+          // Anything the per-frame check stepped over is hit now
+          if (!hitDirectEnemy) {
+            const segLen = Phaser.Math.Distance.Between(startX, startY, destX, destY);
+            for (const e of [...this.activeEnemies]) {
+              if (!e.sprite.active || pathHit.has(e)) continue;
+              const t = segLen > 0 ? Phaser.Math.Clamp(((e.sprite.x - startX) * (destX - startX) + (e.sprite.y - startY) * (destY - startY)) / (segLen * segLen), 0, 1) : 0;
+              const d = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, startX + (destX - startX) * t, startY + (destY - startY) * t);
+              if (d <= pathRadius(e)) {
+                pathHit.add(e);
+                this.damageEnemy(e, 2, targetAngle);
+              }
+            }
+          }
           if (bestEnemy?.sprite.active) {
             SoundSystem.playHeavySlam();
             const bx = bestEnemy.sprite.x;
@@ -4694,7 +4975,7 @@ export class GameScene extends Phaser.Scene {
           } else if (!hitDirectEnemy && wallHit) {
             let slammedAny = false;
             for (const e of [...this.activeEnemies]) {
-              if (!e.sprite.active) continue;
+              if (!e.sprite.active || pathHit.has(e)) continue;
               const d = Phaser.Math.Distance.Between(hookX, hookY, e.sprite.x, e.sprite.y);
               if (d <= 28) {
                 const kbAngle = d > 2 ? Phaser.Math.Angle.Between(hookX, hookY, e.sprite.x, e.sprite.y) : targetAngle;
@@ -4872,10 +5153,15 @@ export class GameScene extends Phaser.Scene {
         if (e.isBoss) {
           e.slowedMs = Math.max(e.slowedMs, 5000);
         } else {
-          e.bubbledMs = Math.max(e.bubbledMs, 5000);
+          e.timeFrozenMs = Math.max(e.timeFrozenMs ?? 0, 5000);
         }
         this.spawnParticles(e.sprite.x, e.sprite.y, 0x6ef3ff, 6);
         this.sendEnemyMove(e);
+      }
+      for (const p of this.projectiles) {
+        if (p.fromPlayer || !p.sprite.active) continue;
+        p.frozenMs = 5000;
+        p.sprite.setVelocity(0, 0);
       }
       StatusEffectManager.addEffect(this.playerState.statusEffects, 'sparkling', 5000);
       StatusEffectManager.addEffect(this.playerState.statusEffects, 'moonblessed', 5000);
@@ -5051,6 +5337,12 @@ export class GameScene extends Phaser.Scene {
         for (const e of [...this.activeEnemies]) {
           if (e.sprite.active && Phaser.Math.Distance.Between(mx, my, e.sprite.x, e.sprite.y) <= 44) {
             this.damageEnemy(e, 6);
+          }
+        }
+        for (const obj of [...this.crateGroup.getChildren()]) {
+          const cs = obj as Phaser.Physics.Arcade.Sprite;
+          if (cs.active && Phaser.Math.Distance.Between(mx, my, cs.x, cs.y) <= 44) {
+            this.smashCrate(cs);
           }
         }
       },
@@ -5283,6 +5575,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     const w = WEAPONS[weaponId];
+    if (!isLocal && w?.style === 'lance_charge') {
+      SoundSystem.playWeaponStab();
+      SoundSystem.playDodge();
+      this.spawnParticles(x, y, 0xc4a1ff, 8);
+      this.remoteLances.get(ownerId)?.gfx.destroy();
+      this.remoteLances.set(ownerId, { msLeft: 240, angle, trail: [], gfx: this.add.graphics().setDepth(12) });
+      return;
+    }
     if (!isLocal && w && (w.style === 'flamethrower' || w.style === 'beam_prism')) {
       this.spawnRemoteHeldWeaponFx(x, y, angle, w.style, w.range);
       return;
@@ -7125,9 +7425,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   // fromBurn: the tick of a burn that started before the Titan Shroom; all other damage is ignored while giant
-  private damagePlayer(rawDmg: number, fromBurn = false): void {
+  // fromProjectile: an enemy projectile still hurts during an Umbral Lance charge, unlike body contact, hazards and everything else
+  private damagePlayer(rawDmg: number, fromBurn = false, fromProjectile = false): void {
     if (this.playerState.name === 'ADMIN' || net.localName === 'ADMIN') return;
-    if (this.invulnMs > 0 || this.roomEntryGraceMs > 0 || this.dodgeMs > 0 || this.playerState.downed) return;
+    const chargeBlocks = this.dodgeMs > 0 && !(fromProjectile && this.lanceChargeMs > 0);
+    if (this.invulnMs > 0 || this.roomEntryGraceMs > 0 || chargeBlocks || this.playerState.downed) return;
     if (!fromBurn && StatusEffectManager.has(this.playerState.statusEffects, 'giant')) return;
 
     const coreIdx = hasArtifact(this.playerState.inventory, 'everheart_core');
@@ -7597,6 +7899,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
+    if (this.remoteLances.size > 0) this.updateRemoteLances(delta);
     this.roomEntryGraceMs = Math.max(0, this.roomEntryGraceMs - delta);
     phoneControllerHost.uiForwarding = this.paused || this.ui.isOverlayOpen();
     phoneControllerHost.uiForwardPause = false;
@@ -7778,6 +8081,8 @@ export class GameScene extends Phaser.Scene {
     this.updateSlimeSplatters(delta);
     this.updateCometTrail(delta);
     this.updateHazardsAndLoot(delta);
+    this.updateWanderingEyeTrail();
+    this.enforceEnemyHitFlash();
     this.updatePuzzlePlates();
     this.updatePuzzleBlocks();
     this.checkDoorTransitions();
@@ -8118,6 +8423,12 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // The Umbral Lance's charge replaces the dash: the dash button triggers it too
+    if (wantDodge && this.dodgeMs <= 0 && this.playerState.inventory[this.playerState.activeSlot]?.id === 'umbral_lance') {
+      wantDodge = false;
+      if (this.spikePinnedMs <= 0) this.tryLanceCharge(this.getAimAngle());
+    }
+
     // Dodge input (also allows escaping when pinned by a spike trap)
 
     if (this.spikePinnedMs > 0) {
@@ -8163,6 +8474,7 @@ export class GameScene extends Phaser.Scene {
       this.playerSprite.setVelocity(this.dodgeVx, this.dodgeVy);
       this.playerSprite.setFrame(4);
       this.playerState.dodging = true;
+      if (this.lanceChargeMs > 0) this.updateLanceCharge(delta);
       if (this.cometTrailActiveMs > 0 && this.playerSprite.active) {
         this.cometTrailActiveMs -= delta;
         this.cometTrailAccumMs += delta;
@@ -8182,6 +8494,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
     } else {
+      if (this.lanceChargeMs > 0 || this.lanceGfx?.active) this.endLanceCharge(this.lanceChargeMs > 0);
       this.cometTrailActiveMs = 0;
       this.playerState.dodging = false;
       const modMult = this.floor.modifier === 'enchanted_floors' ? 1.15 : 1;
@@ -9942,6 +10255,7 @@ export class GameScene extends Phaser.Scene {
     g.fillCircle(-3, -4, 2);
     this.roomGroup.add(g);
     e.bubbleGfx = g;
+    e.sprite.once(Phaser.GameObjects.Events.DESTROY, () => g.destroy());
   }
 
   // Non-authority peers do not run the enemy AI, so hit flashes, status tints and status particles are driven from the synced timers
@@ -9981,6 +10295,16 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    if ((e.timeFrozenMs ?? 0) > 0) {
+      e.timeFrozenMs = Math.max(0, (e.timeFrozenMs ?? 0) - delta);
+      if (e.timeFrozenMs <= 0) {
+        e.sprite.clearTint();
+        if (e.isElite) e.sprite.setTint(0xffd275);
+      } else if (e.hitFlashMs <= 0) {
+        e.sprite.setTint(0x9bdcff);
+      }
+    }
+
     if ((e.windSlowMs ?? 0) > 0) e.windSlowMs = Math.max(0, (e.windSlowMs ?? 0) - delta);
     if ((e.frostSlowMs ?? 0) > 0) e.frostSlowMs = Math.max(0, (e.frostSlowMs ?? 0) - delta);
     if (e.slowedMs > 0) {
@@ -10013,6 +10337,16 @@ export class GameScene extends Phaser.Scene {
       if (e.defId === 'tutorial_dummy') e.sprite.setTint(0xd4a373);
       else if (e.isElite) e.sprite.setTint(0xffd275);
       e.fxTinted = false;
+    }
+  }
+
+  // Status tints are re-applied by many code paths; a damaged enemy must always show its white hit flash on top of them
+  private enforceEnemyHitFlash(): void {
+    for (const e of this.activeEnemies) {
+      if (e.hitFlashMs > 0 && e.sprite.active && e.sprite.tintMode !== Phaser.TintModes.FILL) {
+        e.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+        e.fxTinted = true;
+      }
     }
   }
 
@@ -10168,6 +10502,21 @@ export class GameScene extends Phaser.Scene {
           this.popEnemyBubble(e);
         } else {
           e.sprite.setVelocity(e.bubbleDriftVx ?? 0, e.bubbleDriftVy ?? 0);
+          continue;
+        }
+      }
+
+      if ((e.timeFrozenMs ?? 0) > 0) {
+        e.timeFrozenMs = (e.timeFrozenMs ?? 0) - delta;
+        if (e.timeFrozenMs <= 0) {
+          e.timeFrozenMs = 0;
+          if (e.hitFlashMs <= 0) {
+            e.sprite.clearTint();
+            if (e.isElite) e.sprite.setTint(0xffd275);
+          }
+        } else {
+          if (e.hitFlashMs <= 0) e.sprite.setTint(0x9bdcff);
+          e.sprite.setVelocity(0, 0);
           continue;
         }
       }
@@ -11983,7 +12332,7 @@ export class GameScene extends Phaser.Scene {
         if (p.sporeBurst) {
           this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
         }
-        this.damagePlayer(p.damage);
+        this.damagePlayer(p.damage, false, true);
         return 'hit';
       }
       return 'miss';
@@ -12009,6 +12358,26 @@ export class GameScene extends Phaser.Scene {
   private updateProjectiles(delta: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
+      if (!p.fromPlayer && (p.frozenMs ?? 0) > 0 && p.sprite.active) {
+        // Time-frozen: hangs in place, keeps its remaining life, and still hurts anyone who touches it
+        p.frozenMs = (p.frozenMs ?? 0) - delta;
+        p.sprite.setVelocity(0, 0);
+        const targetActors: Array<LocalPlayerActor | null> = localCoopSession.active
+          ? this.localPlayers.filter((lp) => !lp.state.downed)
+          : [null];
+        for (const actor of targetActors) {
+          const hit = actor
+            ? this.withLocalPlayer(actor, () => this.tryEnemyProjectileHitLocal(p))
+            : this.tryEnemyProjectileHitLocal(p);
+          if (hit) {
+            p.bubbleGfx?.destroy();
+            p.sprite.destroy();
+            this.projectiles.splice(i, 1);
+            break;
+          }
+        }
+        continue;
+      }
       p.lifeMs -= delta;
       if (p.lifeMs <= 0 || !p.sprite.active) {
         if (p.starBomb && p.sprite.active) {
@@ -12322,6 +12691,7 @@ export class GameScene extends Phaser.Scene {
           const sx = p.sprite.x - (p.vx / spd) * 4;
           const sy = p.sprite.y - (p.vy / spd) * 4;
           this.spawnStarShatterShards(sx, sy, p.ownerId);
+          if (!p.fromRemoteEvent && !p.netSynced) this.tryOpenAdjacentSecretWall(sx, sy);
         } else if (p.sporeBurst) {
           this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
         } else if (p.healsAlly) {
@@ -12447,6 +12817,8 @@ export class GameScene extends Phaser.Scene {
               bgfx.setPosition(ep.sprite.x, ep.sprite.y);
               this.roomGroup.add(bgfx);
               ep.bubbleGfx = bgfx;
+              // Any path that removes the projectile must also pop its bubble
+              ep.sprite.once(Phaser.GameObjects.Events.DESTROY, () => bgfx.destroy());
               this.spawnParticles(ep.sprite.x, ep.sprite.y, 0x6ef3ff, 4);
               p.sprite.destroy();
               this.projectiles.splice(i, 1);
@@ -12666,6 +13038,128 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // Players mid-grapple fly over lava, acid and spike grates unharmed (sprite -> scene time the pull ends)
+  private grappleFlightUntil = new Map<object, number>();
+
+  private isGrappleFlying(sprite: object): boolean {
+    return (this.grappleFlightUntil.get(sprite) ?? 0) > this.time.now;
+  }
+
+  private eyeTrailGfx?: Phaser.GameObjects.Graphics;
+  private eyeGoalCache = new Map<
+    object,
+    { at: number; key: string; goal: { dir: Direction; wall: boolean; next: { gx: number; gy: number } | null } | null }
+  >();
+
+  // Wandering Eye: nearest closed hidden room (BFS over opened passages), otherwise the floor's boss room.
+  // Returns the direction to leave the start room by, or the cracked wall's direction (wall = true) when the hidden room is right here.
+  private findWanderingEyeGoal(gx: number, gy: number): { dir: Direction; wall: boolean; next: { gx: number; gy: number } | null } | null {
+    const rooms = this.floor.rooms;
+    const at = (x: number, y: number): RoomData | null => rooms[y]?.[x] ?? null;
+    const steps: Array<{ dir: Direction; dx: number; dy: number; secretKey: 'secretNorth' | 'secretSouth' | 'secretEast' | 'secretWest' }> = [
+      { dir: 'north', dx: 0, dy: -1, secretKey: 'secretNorth' },
+      { dir: 'south', dx: 0, dy: 1, secretKey: 'secretSouth' },
+      { dir: 'east', dx: 1, dy: 0, secretKey: 'secretEast' },
+      { dir: 'west', dx: -1, dy: 0, secretKey: 'secretWest' },
+    ];
+    const closedSecret = (r: RoomData): Direction | null => {
+      if (r.type === 'secret' || r.secretRevealed || r.anvilWall) return null;
+      for (const s of steps) if (r.connections[s.secretKey]) return s.dir;
+      return null;
+    };
+    const search = (isGoal: (r: RoomData) => boolean): { dir: Direction | null; next: { gx: number; gy: number } | null; room: RoomData } | null => {
+      const start = at(gx, gy);
+      if (!start) return null;
+      const seen = new Set<string>([`${gx},${gy}`]);
+      const queue: Array<{ r: RoomData; first: Direction | null; next: { gx: number; gy: number } | null }> = [{ r: start, first: null, next: null }];
+      for (let qi = 0; qi < queue.length; qi++) {
+        const { r, first, next } = queue[qi];
+        if (isGoal(r)) return { dir: first, next, room: r };
+        for (const s of steps) {
+          const open = r.connections[s.dir] || (r.connections[s.secretKey] && r.secretRevealed);
+          if (!open) continue;
+          const nx = r.gx + s.dx;
+          const ny = r.gy + s.dy;
+          const k = `${nx},${ny}`;
+          const n = at(nx, ny);
+          if (!n || seen.has(k)) continue;
+          seen.add(k);
+          queue.push({ r: n, first: first ?? s.dir, next: next ?? { gx: nx, gy: ny } });
+        }
+      }
+      return null;
+    };
+
+    const hidden = search((r) => closedSecret(r) !== null);
+    if (hidden) {
+      if (hidden.dir === null) return { dir: closedSecret(hidden.room) as Direction, wall: true, next: null };
+      return { dir: hidden.dir, wall: false, next: hidden.next };
+    }
+    const boss = search((r) => r.type === 'boss');
+    if (boss && boss.dir !== null) return { dir: boss.dir, wall: false, next: boss.next };
+    return null;
+  }
+
+  private updateWanderingEyeTrail(): void {
+    if (!this.eyeTrailGfx?.active) {
+      this.eyeTrailGfx = this.add.graphics().setDepth(6.005).setBlendMode(Phaser.BlendModes.ADD);
+    }
+    const g = this.eyeTrailGfx;
+    g.clear();
+    if (this.transitioningLevel || this.isTutorial) return;
+
+    const holders: Array<{ sprite: Phaser.GameObjects.Sprite; inv: PlayerStateSnapshot['inventory']; slot: number; downed: boolean }> = [];
+    if (localCoopSession.active && this.localPlayers.length > 0) {
+      for (const lp of this.localPlayers) {
+        holders.push({ sprite: lp.sprite, inv: lp.state.inventory, slot: lp.state.activeSlot, downed: lp.state.downed });
+      }
+    } else {
+      holders.push({ sprite: this.playerSprite, inv: this.playerState.inventory, slot: this.playerState.activeSlot, downed: this.playerState.downed });
+    }
+
+    const now = this.time.now;
+    const w = this.roomWidthPx;
+    const h = this.roomHeightPx;
+    const edgePoint = (dir: Direction) =>
+      dir === 'north' ? { x: w / 2, y: 14 } : dir === 'south' ? { x: w / 2, y: h - 14 } : dir === 'west' ? { x: 14, y: h / 2 } : { x: w - 14, y: h / 2 };
+
+    for (const hd of holders) {
+      if (hd.downed || !hd.sprite.active || hd.inv[hd.slot]?.id !== 'wandering_eye') continue;
+      const key = `${this.currentRoom.gx},${this.currentRoom.gy}`;
+      let cached = this.eyeGoalCache.get(hd.sprite);
+      if (!cached || cached.key !== key || now - cached.at > 250) {
+        cached = { at: now, key, goal: this.findWanderingEyeGoal(this.currentRoom.gx, this.currentRoom.gy) };
+        this.eyeGoalCache.set(hd.sprite, cached);
+      }
+      const goal = cached.goal;
+      if (!goal) continue;
+      // Hallway rooms can have several doors on one side: prefer the one that leads to the next room on the route
+      const door = goal.wall
+        ? undefined
+        : (goal.next ? this.doorZones.find((z) => z.targetGx === goal.next?.gx && z.targetGy === goal.next?.gy) : undefined) ??
+          this.doorZones.find((z) => z.dir === goal.dir);
+      const target = door ? { x: door.x, y: door.y } : edgePoint(goal.dir);
+
+      const sx = hd.sprite.x;
+      const sy = hd.sprite.y;
+      const dist = Phaser.Math.Distance.Between(sx, sy, target.x, target.y);
+      if (dist < 12) continue;
+      const ux = (target.x - sx) / dist;
+      const uy = (target.y - sy) / dist;
+      const spacing = 10;
+      const phase = (now * 0.02) % spacing;
+      for (let d = 16 + phase; d < dist; d += spacing) {
+        const pulse = 0.6 + 0.4 * Math.sin(now * 0.006 - d * 0.12);
+        const x = Math.round(sx + ux * d);
+        const y = Math.round(sy + uy * d);
+        g.fillStyle(0x8b5cf6, 0.22 * pulse);
+        g.fillCircle(x, y, 5);
+        g.fillStyle(0xd8bfff, 0.75 * pulse);
+        g.fillCircle(x, y, 1.8);
+      }
+    }
+  }
+
   private updateHazardsAndLoot(delta: number): void {
     const px = this.playerSprite.x;
     const py = this.playerSprite.y;
@@ -12695,7 +13189,7 @@ export class GameScene extends Phaser.Scene {
       let anyHit = false;
       if (localCoopSession.active && this.localPlayers.length > 0) {
         for (const lp of this.localPlayers) {
-          if (lp.state.downed || this.roomEntryGraceMs > 0) continue;
+          if (lp.state.downed || this.roomEntryGraceMs > 0 || this.isGrappleFlying(lp.sprite)) continue;
           if (Phaser.Math.Distance.Between(lp.sprite.x, lp.sprite.y, h.x, h.y) < h.radius) {
             const existingBurn = lp.state.statusEffects.find((e) => e.id === 'burning');
             if (StatusEffectManager.has(lp.state.statusEffects, 'giant')) {
@@ -12714,6 +13208,7 @@ export class GameScene extends Phaser.Scene {
       } else if (
         !this.playerState.downed &&
         this.roomEntryGraceMs <= 0 &&
+        !this.isGrappleFlying(this.playerSprite) &&
         Phaser.Math.Distance.Between(px, py, h.x, h.y) < h.radius
       ) {
         // Reset burning to 3 seconds every time player touches lava/hazard
@@ -12743,6 +13238,7 @@ export class GameScene extends Phaser.Scene {
               (lp) =>
                 !lp.state.downed &&
                 lp.dodgeMs <= 0 &&
+                !this.isGrappleFlying(lp.sprite) &&
                 Phaser.Math.Distance.Between(lp.sprite.x, lp.sprite.y, s.x, s.y) < 10
             )
           : [];
@@ -12751,6 +13247,7 @@ export class GameScene extends Phaser.Scene {
         !localCoopSession.active &&
         !this.playerState.downed &&
         this.dodgeMs <= 0 &&
+        !this.isGrappleFlying(this.playerSprite) &&
         Phaser.Math.Distance.Between(px, py, s.x, s.y) < 10;
       const onGrate = onGrateLocal.length > 0 || onGrateSingle;
 
@@ -13505,7 +14002,8 @@ export class GameScene extends Phaser.Scene {
       if (this.testSpawnCooldownMs > 0) return;
     }
 
-    const enemyKeys = Object.keys(ENEMIES);
+    // The tutorial training dummy does nothing, so it is never part of a test-room wave
+    const enemyKeys = Object.keys(ENEMIES).filter((k) => k !== 'tutorial_dummy');
     if (enemyKeys.length === 0) return;
     const defId = enemyKeys[Math.floor(Math.random() * enemyKeys.length)];
     const def = ENEMIES[defId];
