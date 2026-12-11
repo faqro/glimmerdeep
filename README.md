@@ -16,7 +16,7 @@ Coming soon:
 - [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [KaiOS](https://webstore.kaiostech.com/apps?bundle_id=kaios.app.glimmerdeep) (Solo/Online)
 - PS Vita (Solo/Online)
-- Microsoft Store (Solo/Online)
+- [Microsoft Store](https://www.microsoft.com/store/productid/9n7hmz3wn4zj) (Solo/Online)
 
 In consideration:
 - PS3 (Solo/Online/Local)
