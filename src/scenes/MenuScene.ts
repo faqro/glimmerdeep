@@ -22,6 +22,8 @@ import {
   isSteamworksBuild,
   steamSystem,
 } from '../systems/SteamSystem';
+import { exitNativeApp, setNativeBackIntercept } from '../utils/TvDevice';
+import { ControllerPromptTarget, isControllerPromptAcknowledged, isGamepadAvailable } from './ControllerPromptScene';
 import { getMenuViewportWidth, isAndroidTvBuild, isWideTvLayout, setupMenuViewport, addScreenBackdrop } from '../utils/TvLayout';
 import { getDailySeed } from '../utils/SeededGenerator';
 import { DEFAULT_USERNAME, sanitizeUsername } from '../utils/Username';
@@ -51,6 +53,12 @@ export class MenuScene extends Phaser.Scene {
   private nameText!: Phaser.GameObjects.BitmapText;
 
   private joinModal!: Phaser.GameObjects.Container;
+  private exitModal!: Phaser.GameObjects.Container;
+  private exitYesBg!: Phaser.GameObjects.Image;
+  private exitYesTxt!: Phaser.GameObjects.BitmapText;
+  private exitNoBg!: Phaser.GameObjects.Image;
+  private exitNoTxt!: Phaser.GameObjects.BitmapText;
+  private exitFocusIndex = 1; // 0: EXIT, 1: STAY
   private codeBoxBg!: Phaser.GameObjects.Rectangle;
   private codeText!: Phaser.GameObjects.BitmapText;
   private joinBtnBg!: Phaser.GameObjects.Image;
@@ -81,7 +89,7 @@ export class MenuScene extends Phaser.Scene {
     super({ key: 'MenuScene' });
   }
 
-  create(): void {
+  create(data?: { resumeAction?: ControllerPromptTarget }): void {
     setupMenuViewport(this, true);
     SoundSystem.stopBossEvilLaughLoop();
     SoundSystem.setMusicTrack('menu');
@@ -200,7 +208,7 @@ export class MenuScene extends Phaser.Scene {
     this.iapStatusTxt = addPixelText(this, 96, 224, '', 8, 0xf49ac1, 0.5, 0.5, 132).setVisible(false);
 
     const openSkinBrowser = () => {
-      if (this.joinModal.visible) return;
+      if (this.modalOpen) return;
       if (!this.dlcUnlocked) {
         this.openIapFor('SkinScene');
         return;
@@ -209,7 +217,7 @@ export class MenuScene extends Phaser.Scene {
       this.scene.start('SkinScene');
     };
     const openPetBrowser = () => {
-      if (this.joinModal.visible) return;
+      if (this.modalOpen) return;
       if (!this.dlcUnlocked) {
         this.openIapFor('PetScene');
         return;
@@ -273,7 +281,7 @@ export class MenuScene extends Phaser.Scene {
     if (!isSteam) {
       this.nameBoxBg.setInteractive({ useHandCursor: true });
       this.nameBoxBg.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-        if (this.joinModal.visible) return;
+        if (this.modalOpen) return;
         if (isMobileBuild() || pointer.wasTouch) {
           SoundSystem.playSwing();
           this.activeField = 'none';
@@ -322,41 +330,32 @@ export class MenuScene extends Phaser.Scene {
     let btnY = isKaiOs ? 136 : showLeaderboard ? 80 : showLocalCoop ? 84 : 92;
 
     this.createPixelButton(256, btnY, 'PLAY SOLO', () => {
-      if (this.joinModal.visible) return;
+      if (this.modalOpen) return;
       SoundSystem.playPickup();
-      const chosenName = this.getEffectiveName();
-      net.startSolo(chosenName, this.getChosenAvatarId(), this.getChosenPetId());
-      if (chosenName !== 'TESTER' && !settingsSystem.hasCompletedTutorial()) {
-        this.scene.start('GameScene', {
-          isTutorial: true,
-          tutorialReturnToMenu: false,
-          resetRun: true,
-        });
-      } else {
-        const seed = getDailySeed(0);
-        this.scene.start('GameScene', { levelIndex: 0, floorSeed: seed, resetRun: true });
-      }
+      if (this.promptForController('solo')) return;
+      this.startSolo();
     });
     btnY += btnStep;
 
     this.createPixelButton(256, btnY, 'CREATE CO-OP', () => {
-      if (this.joinModal.visible) return;
+      if (this.modalOpen) return;
       SoundSystem.playPickup();
-      net.hostGame(this.getEffectiveName(), this.getChosenAvatarId(), this.getChosenPetId());
-      this.scene.start('LobbyScene');
+      if (this.promptForController('create')) return;
+      this.createCoop();
     });
     btnY += btnStep;
 
     this.createPixelButton(256, btnY, 'JOIN CO-OP', () => {
-      if (this.joinModal.visible) return;
+      if (this.modalOpen) return;
       SoundSystem.playPickup();
+      if (this.promptForController('join')) return;
       this.openJoinModal();
     });
     btnY += btnStep;
 
     if (showLocalCoop) {
       this.createPixelButton(256, btnY, 'LOCAL CO-OP', () => {
-        if (this.joinModal.visible) return;
+        if (this.modalOpen) return;
         SoundSystem.playPickup();
         this.scene.start('LocalLobbyScene', { playerName: this.getEffectiveName() });
       });
@@ -364,7 +363,7 @@ export class MenuScene extends Phaser.Scene {
     }
 
     this.createPixelButton(256, btnY, 'JOURNAL', () => {
-      if (this.joinModal.visible) return;
+      if (this.modalOpen) return;
       SoundSystem.playPickup();
       if (this.playerName === 'ADMIN') {
         JournalSystem.unlockAll();
@@ -380,7 +379,7 @@ export class MenuScene extends Phaser.Scene {
         btnY,
         lootboxReady ? 'LOOTBOX READY!' : 'LOOTBOX',
         () => {
-          if (this.joinModal.visible) return;
+          if (this.modalOpen) return;
           SoundSystem.playPickup();
           this.scene.start('LootboxScene');
         },
@@ -391,7 +390,7 @@ export class MenuScene extends Phaser.Scene {
 
     if (showLeaderboard) {
       this.createPixelButton(256, btnY, 'LEADERBOARD', () => {
-        if (this.joinModal.visible) return;
+        if (this.modalOpen) return;
         SoundSystem.playPickup();
         this.scene.start('LeaderboardScene');
       });
@@ -399,7 +398,7 @@ export class MenuScene extends Phaser.Scene {
     }
 
     this.createPixelButton(256, btnY, 'SETTINGS', () => {
-      if (this.joinModal.visible) return;
+      if (this.modalOpen) return;
       SoundSystem.playPickup();
       this.scene.start('SettingsScene');
     });
@@ -425,6 +424,11 @@ export class MenuScene extends Phaser.Scene {
     }
 
     this.buildJoinModal();
+    this.buildExitModal();
+    if (isWideTvLayout()) {
+      setNativeBackIntercept(true);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => setNativeBackIntercept(false));
+    }
 
     this.virtualKeyboard = new VirtualKeyboard(this);
     this.refreshMobileFocus();
@@ -466,6 +470,13 @@ export class MenuScene extends Phaser.Scene {
         this.refreshTextboxes();
       },
     });
+
+    const resumeAction = data?.resumeAction;
+    // Phaser keeps the last start data, so clear it to avoid re-running the action when returning to the menu later.
+    this.sys.settings.data = {};
+    if (resumeAction === 'solo') this.startSolo();
+    else if (resumeAction === 'create') this.createCoop();
+    else if (resumeAction === 'join') this.openJoinModal();
 
     this.input.keyboard?.on('keydown', (ev: KeyboardEvent) => {
       if (this.activeField === 'none') return;
@@ -558,6 +569,54 @@ export class MenuScene extends Phaser.Scene {
     });
   }
 
+  private get modalOpen(): boolean {
+    return this.joinModal.visible || this.exitModal.visible;
+  }
+
+  private buildExitModal(): void {
+    this.exitModal = this.add.container(0, 0).setVisible(false).setDepth(30);
+    const dim = this.add.rectangle(180, 135, 720, 720, 0x0b0917, 0.78).setInteractive();
+    const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(210, 84);
+    const title = addPixelText(this, 180, 118, 'EXIT GLIMMERDEEP?', 8, 0xf49ac1, 0.5, 0.5);
+    this.exitYesBg = this.add.image(132, 148, 'ui_btn').setDisplaySize(82, 20);
+    this.exitYesTxt = addPixelText(this, 132, 148, 'EXIT', 8, 0xffffff, 0.5, 0.5);
+    this.exitNoBg = this.add.image(228, 148, 'ui_btn').setDisplaySize(82, 20);
+    this.exitNoTxt = addPixelText(this, 228, 148, 'STAY', 8, 0xffffff, 0.5, 0.5);
+
+    this.exitYesBg.setInteractive({ useHandCursor: true });
+    this.exitYesBg.on('pointerover', () => {
+      this.exitFocusIndex = 0;
+      this.refreshMobileFocus();
+    });
+    this.exitYesBg.on('pointerdown', () => this.confirmExit());
+    this.exitNoBg.setInteractive({ useHandCursor: true });
+    this.exitNoBg.on('pointerover', () => {
+      this.exitFocusIndex = 1;
+      this.refreshMobileFocus();
+    });
+    this.exitNoBg.on('pointerdown', () => this.closeExitModal());
+
+    this.exitModal.add([dim, panel, title, this.exitYesBg, this.exitYesTxt, this.exitNoBg, this.exitNoTxt]);
+  }
+
+  private openExitModal(): void {
+    SoundSystem.playSwing();
+    this.exitFocusIndex = 1;
+    this.exitModal.setVisible(true);
+    this.refreshMobileFocus();
+  }
+
+  private closeExitModal(): void {
+    SoundSystem.playHit();
+    this.exitModal.setVisible(false);
+    this.refreshMobileFocus();
+  }
+
+  private confirmExit(): void {
+    SoundSystem.playPickup();
+    exitNativeApp();
+  }
+
   private buildJoinModal(): void {
     this.joinModal = this.add.container(0, 0).setVisible(false).setDepth(30);
     // The modal keeps its 360x270 design; on KaiOS it is shifted to the middle of the portrait canvas.
@@ -634,6 +693,32 @@ export class MenuScene extends Phaser.Scene {
       this.cancelBtnBg,
       this.cancelBtnTxt,
     ]);
+  }
+
+  private promptForController(target: ControllerPromptTarget): boolean {
+    if (!isWideTvLayout() || isControllerPromptAcknowledged() || isGamepadAvailable()) return false;
+    this.scene.start('ControllerPromptScene', { target });
+    return true;
+  }
+
+  private startSolo(): void {
+    const chosenName = this.getEffectiveName();
+    net.startSolo(chosenName, this.getChosenAvatarId(), this.getChosenPetId());
+    if (chosenName !== 'TESTER' && !settingsSystem.hasCompletedTutorial()) {
+      this.scene.start('GameScene', {
+        isTutorial: true,
+        tutorialReturnToMenu: false,
+        resetRun: true,
+      });
+    } else {
+      const seed = getDailySeed(0);
+      this.scene.start('GameScene', { levelIndex: 0, floorSeed: seed, resetRun: true });
+    }
+  }
+
+  private createCoop(): void {
+    net.hostGame(this.getEffectiveName(), this.getChosenAvatarId(), this.getChosenPetId());
+    this.scene.start('LobbyScene');
   }
 
   private openJoinModal(): void {
@@ -778,6 +863,15 @@ export class MenuScene extends Phaser.Scene {
       return;
     }
 
+    if (this.exitModal.visible) {
+      if (dir === 'left' || dir === 'right') {
+        SoundSystem.playSwing();
+        this.exitFocusIndex = dir === 'left' ? 0 : 1;
+        this.refreshMobileFocus();
+      }
+      return;
+    }
+
     SoundSystem.playSwing();
     if (this.joinModal.visible) {
       if (dir === 'up') {
@@ -871,18 +965,28 @@ export class MenuScene extends Phaser.Scene {
     }
 
     if (btn === 'esc') {
-      if (this.joinModal.visible) {
+      if (this.exitModal.visible) {
+        this.closeExitModal();
+      } else if (this.joinModal.visible) {
         SoundSystem.playHit();
         this.closeJoinModal();
       } else if (this.activeField !== 'none') {
         SoundSystem.playHit();
         this.activeField = 'none';
         this.refreshTextboxes();
+      } else if (isWideTvLayout()) {
+        this.openExitModal();
       }
       return;
     }
 
     if (btn !== 'e' && btn !== 'space') return;
+
+    if (this.exitModal.visible) {
+      if (this.exitFocusIndex === 0) this.confirmExit();
+      else this.closeExitModal();
+      return;
+    }
 
     if (this.joinModal.visible) {
       if (this.modalFocusIndex === 0) {
@@ -984,32 +1088,39 @@ export class MenuScene extends Phaser.Scene {
 
     this.menuButtons.forEach((b, idx) => {
       const focused =
-        (showFocus && !this.joinModal.visible && this.mobileFocusIndex === idx) ||
-        (!showFocus && !this.joinModal.visible && this.hoveredBg === b.bg);
+        (showFocus && !this.modalOpen && this.mobileFocusIndex === idx) ||
+        (!showFocus && !this.modalOpen && this.hoveredBg === b.bg);
       b.bg.setTexture(focused ? 'ui_btn_hover' : 'ui_btn');
       b.txt.setTint(focused ? 0xffe066 : b.idleTint);
     });
 
     if (this.dlcUnlocked || isIapBuild()) {
       const skinsFocused =
-        (showFocus && !this.joinModal.visible && this.mobileFocusIndex === skinsIdx) ||
-        (!showFocus && !this.joinModal.visible && this.hoveredBg === this.skinsBtnBg);
+        (showFocus && !this.modalOpen && this.mobileFocusIndex === skinsIdx) ||
+        (!showFocus && !this.modalOpen && this.hoveredBg === this.skinsBtnBg);
       this.skinsBtnBg?.setTexture(skinsFocused ? 'ui_btn_hover' : 'ui_btn');
       this.skinsBtnTxt?.setTint(skinsFocused ? 0xffe066 : 0x66ffd9);
 
       const petsFocused =
-        (showFocus && !this.joinModal.visible && this.mobileFocusIndex === petsIdx) ||
-        (!showFocus && !this.joinModal.visible && this.hoveredBg === this.petsBtnBg);
+        (showFocus && !this.modalOpen && this.mobileFocusIndex === petsIdx) ||
+        (!showFocus && !this.modalOpen && this.hoveredBg === this.petsBtnBg);
       this.petsBtnBg?.setTexture(petsFocused ? 'ui_btn_hover' : 'ui_btn');
       this.petsBtnTxt?.setTint(petsFocused ? 0xffe066 : 0x66ffd9);
     }
 
-    if (showFocus && !this.joinModal.visible && this.mobileFocusIndex === nameIdx) {
+    if (showFocus && !this.modalOpen && this.mobileFocusIndex === nameIdx) {
       this.nameBoxBg.setStrokeStyle(2, 0xffe066);
       this.nameText.setTint(0xffe066);
     } else if (this.activeField !== 'name') {
       this.nameBoxBg.setStrokeStyle(1, 0x6c5bb3);
       this.nameText.setTint(0xffffff);
+    }
+
+    if (this.exitModal.visible) {
+      this.exitYesBg.setTexture(this.exitFocusIndex === 0 ? 'ui_btn_hover' : 'ui_btn');
+      this.exitYesTxt.setTint(this.exitFocusIndex === 0 ? 0xffe066 : 0xffffff);
+      this.exitNoBg.setTexture(this.exitFocusIndex === 1 ? 'ui_btn_hover' : 'ui_btn');
+      this.exitNoTxt.setTint(this.exitFocusIndex === 1 ? 0xffe066 : 0xffffff);
     }
 
     if (this.joinModal.visible && showFocus) {
@@ -1055,7 +1166,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private openIapFor(targetScene: 'SkinScene' | 'PetScene'): void {
-    if (this.joinModal.visible || !isIapBuild() || this.iapPurchaseInFlight) return;
+    if (this.modalOpen || !isIapBuild() || this.iapPurchaseInFlight) return;
     this.iapPurchaseInFlight = true;
     this.showIapStatus('OPENING STORE...', 0x66ffd9, 0);
     SoundSystem.playPickup();
@@ -1102,7 +1213,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private cyclePalette(_dir: number): void {
-    if (!this.dlcUnlocked || this.joinModal.visible) return;
+    if (!this.dlcUnlocked || this.modalOpen) return;
     SoundSystem.playPickup();
     this.scene.start('SkinScene');
   }

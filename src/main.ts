@@ -9,6 +9,7 @@ import { mountMobileShell } from './mobile/MobileShell';
 import { settingsSystem } from './systems/SettingsSystem';
 import { isWideTvLayout } from './utils/TvLayout';
 import { BootScene } from './scenes/BootScene';
+import { ControllerPromptScene } from './scenes/ControllerPromptScene';
 import { CreditsScene } from './scenes/CreditsScene';
 import { GameOverScene } from './scenes/GameOverScene';
 import { GameScene } from './scenes/GameScene';
@@ -64,6 +65,7 @@ const config: Phaser.Types.Core.GameConfig = {
   scene: [
     BootScene,
     MenuScene,
+    ControllerPromptScene,
     SettingsScene,
     SkinScene,
     PetScene,

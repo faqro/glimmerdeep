@@ -315,6 +315,14 @@ class SoundSystemImpl {
     }
   }
 
+  suspendContext(): void {
+    this.ctx?.suspend().catch(() => {});
+  }
+
+  resumeContext(): void {
+    this.ctx?.resume().catch(() => {});
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx && typeof window !== 'undefined') {
@@ -580,3 +588,39 @@ class SoundSystemImpl {
 }
 
 export const SoundSystem = new SoundSystemImpl();
+
+// Audio elements keep playing when the app is minimized (notably in Android WebViews), so every playing element is
+// tracked and paused while the page is hidden, then resumed when it returns.
+if (typeof document !== 'undefined' && typeof HTMLMediaElement !== 'undefined') {
+  const playing = new Set<HTMLMediaElement>();
+  const pausedByHide = new Set<HTMLMediaElement>();
+  const nativePlay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+    if (document.hidden) {
+      pausedByHide.add(this);
+      return Promise.resolve();
+    }
+    playing.add(this);
+    return nativePlay.call(this);
+  };
+  const forget = (ev: Event) => playing.delete(ev.target as HTMLMediaElement);
+  document.addEventListener('pause', forget, true);
+  document.addEventListener('ended', forget, true);
+
+  const onVisibility = () => {
+    if (document.hidden) {
+      for (const el of playing) {
+        if (!el.paused) {
+          pausedByHide.add(el);
+          el.pause();
+        }
+      }
+      SoundSystem.suspendContext();
+    } else {
+      SoundSystem.resumeContext();
+      for (const el of pausedByHide) el.play().catch(() => {});
+      pausedByHide.clear();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+}

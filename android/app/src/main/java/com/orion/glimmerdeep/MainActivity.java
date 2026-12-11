@@ -46,7 +46,30 @@ public class MainActivity extends BridgeActivity {
                 public void setBackIntercept(boolean enabled) {
                     backIntercept = enabled;
                 }
+
+                @JavascriptInterface
+                public void exitApp() {
+                    runOnUiThread(() -> finishAffinity());
+                }
             }, "GlimmerNative");
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().onPause();
+            getBridge().getWebView().pauseTimers();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().onResume();
+            getBridge().getWebView().resumeTimers();
         }
     }
 

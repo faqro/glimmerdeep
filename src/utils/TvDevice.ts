@@ -8,6 +8,13 @@ export function isTvDevice(): boolean {
 
 interface NativeBridge {
   setBackIntercept(enabled: boolean): void;
+  exitApp(): void;
+}
+
+export function exitNativeApp(): void {
+  const bridge = (window as unknown as { GlimmerNative?: NativeBridge }).GlimmerNative;
+  if (bridge) bridge.exitApp();
+  else window.close();
 }
 
 // While a run is active the TV remote's Back button pauses the game (the native shell sends it as Escape)
