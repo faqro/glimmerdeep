@@ -1134,8 +1134,10 @@ export class GameScene extends Phaser.Scene {
         !ev.repeat &&
         (this.playerState.name === 'ADMIN' ||
           this.playerState.name === 'ADMIN2' ||
+          this.playerState.name === 'TESTER' ||
           net.localName === 'ADMIN' ||
-          net.localName === 'ADMIN2')
+          net.localName === 'ADMIN2' ||
+          net.localName === 'TESTER')
       ) {
         ev.preventDefault();
         if (!this.paused && !this.ui.isOverlayOpen() && !this.transitioningLevel) {
