@@ -45,6 +45,7 @@ import { SeededRandom, getDailySeed } from '../utils/SeededGenerator';
 import { UIScene } from './UIScene';
 import { CapeSystem } from '../systems/CapeSystem';
 import { FlameSystem } from '../systems/FlameSystem';
+import { FakePlayerHost, FakePlayerSystem } from '../systems/FakePlayerSystem';
 
 // Arcade separates on Y before X here (no gravity) and decides purely by how far each axis overlaps. A player
 // sliding along a wall while pressing slightly into it (or resting flush with a floating-point sliver of overlap)
@@ -363,6 +364,8 @@ export class GameScene extends Phaser.Scene {
   private remotePlayers = new Map<string, PlayerStateSnapshot>();
   private remotePlayerLastDirectAt = new Map<string, number>();
   private remoteHitFlashMs = new Map<string, number>();
+  // Solo "TESTER" trailer aid: scripted teammates that only look like real online players
+  private fakeNpcs?: FakePlayerSystem;
   private heldWeaponBroadcastMs = 0;
   private remoteSprites = new Map<
     string,
@@ -692,6 +695,7 @@ export class GameScene extends Phaser.Scene {
     this.remoteSprites.clear();
     this.disconnectedPlayers.clear();
     this.spectateTargetId = null;
+    this.fakeNpcs = new FakePlayerSystem(this.createFakePlayerHost(), !data.resetRun && !!data.carryPlayer);
 
     if (data.resetRun || !data.carryPlayer) {
       this.totalShardsCollected = 0;
@@ -1142,6 +1146,15 @@ export class GameScene extends Phaser.Scene {
         ev.preventDefault();
         if (!this.paused && !this.ui.isOverlayOpen() && !this.transitioningLevel) {
           this.tryAdvanceLevel(true);
+        }
+      } else if (
+        ev.key === '=' &&
+        !ev.repeat &&
+        net.mode === 'solo' &&
+        (this.playerState.name === 'TESTER' || net.localName === 'TESTER')
+      ) {
+        if (!this.paused && !this.ui.isOverlayOpen() && !this.ui.isChatOpen() && !this.transitioningLevel) {
+          this.fakeNpcs?.spawn();
         }
       }
     };
@@ -3085,6 +3098,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.updateDoorVisuals();
+    this.fakeNpcs?.onRoomLoaded(spawnX, spawnY);
   }
 
   private drawPillarVisual(gfx: Phaser.GameObjects.Graphics, tx: number, ty: number, used: boolean): void {
@@ -4161,19 +4175,53 @@ export class GameScene extends Phaser.Scene {
     g.fillCircle(tipB.x, tipB.y, 1.4);
   }
 
+  private createFakePlayerHost(): FakePlayerHost {
+    return {
+      scene: this,
+      getRoomSize: () => ({ width: this.roomWidthPx, height: this.roomHeightPx }),
+      getLocalPlayer: () => ({
+        x: this.playerSprite?.x ?? this.playerState.x,
+        y: this.playerSprite?.y ?? this.playerState.y,
+        paletteId: this.playerState.paletteId,
+        downed: this.playerState.downed,
+      }),
+      getEnemies: () => this.activeEnemies,
+      getSolids: () => {
+        const rects: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+        for (const group of [this.wallGroup, this.crateGroup, this.doorBlockGroup]) {
+          for (const obj of group.getChildren()) {
+            const b = (obj as Phaser.GameObjects.GameObject).body as Phaser.Physics.Arcade.StaticBody | null;
+            if (b?.enable) rects.push({ left: b.left, right: b.right, top: b.top, bottom: b.bottom });
+          }
+        }
+        return rects;
+      },
+      getEnemyShots: () =>
+        this.projectiles
+          .filter((p) => !p.fromPlayer && p.sprite.active)
+          .map((p) => ({ x: p.sprite.x, y: p.sprite.y, vx: p.vx, vy: p.vy })),
+      attack: (x, y, angle, weaponId, ownerId) => this.spawnWeaponAttack(x, y, angle, weaponId, ownerId, false),
+      particles: (x, y, color, count) => this.spawnParticles(x, y, color, count),
+      fire: (x, y, count) => this.spawnFireParticles(x, y, count),
+      lightning: (x1, y1, x2, y2) => this.drawLightningBolt(x1, y1, x2, y2),
+      playHit: () => SoundSystem.playHit(),
+    };
+  }
+
   private updateRemoteLances(delta: number): void {
     for (const [id, rl] of this.remoteLances) {
       rl.msLeft -= delta;
       const rs = this.remoteSprites.get(id);
-      if (rl.msLeft <= 0 || !rs?.sprite.active) {
+      const lanceSprite = rs?.sprite ?? this.fakeNpcs?.getSprite(id);
+      if (rl.msLeft <= 0 || !lanceSprite?.active) {
         rl.gfx.destroy();
         this.remoteLances.delete(id);
         continue;
       }
-      rl.trail.push({ x: rs.sprite.x, y: rs.sprite.y });
+      rl.trail.push({ x: lanceSprite.x, y: lanceSprite.y });
       if (rl.trail.length > 7) rl.trail.shift();
       rl.gfx.clear();
-      this.drawLanceShape(rl.gfx, rs.sprite.x, rs.sprite.y, rl.angle, rl.trail);
+      this.drawLanceShape(rl.gfx, lanceSprite.x, lanceSprite.y, rl.angle, rl.trail);
     }
   }
 
@@ -7924,6 +7972,9 @@ export class GameScene extends Phaser.Scene {
 
   update(time: number, delta: number): void {
     if (this.remoteLances.size > 0) this.updateRemoteLances(delta);
+    if (this.fakeNpcs && !this.paused && !this.transitioningLevel && !this.ui.isOverlayOpen()) {
+      this.fakeNpcs.update(delta);
+    }
     this.roomEntryGraceMs = Math.max(0, this.roomEntryGraceMs - delta);
     phoneControllerHost.uiForwarding = this.paused || this.ui.isOverlayOpen();
     phoneControllerHost.uiForwardPause = false;
@@ -10437,11 +10488,14 @@ export class GameScene extends Phaser.Scene {
 
     const hostX = this.playerSprite.x;
     const hostY = this.playerSprite.y;
-    const roomAllies = localCoopSession.active
-      ? this.localPlayers.filter((lp) => !lp.state.downed).map((lp) => lp.state)
-      : Array.from(this.remotePlayers.values()).filter(
-          (p) => !p.downed && p.gx === this.currentRoom.gx && p.gy === this.currentRoom.gy
-        );
+    const roomAllies: Array<{ x: number; y: number }> = [
+      ...(localCoopSession.active
+        ? this.localPlayers.filter((lp) => !lp.state.downed).map((lp) => lp.state)
+        : Array.from(this.remotePlayers.values()).filter(
+            (p) => !p.downed && p.gx === this.currentRoom.gx && p.gy === this.currentRoom.gy
+          )),
+      ...(this.fakeNpcs?.getTargets() ?? []),
+    ];
 
     for (const e of [...this.activeEnemies]) {
       if (!e.sprite.active) continue;
@@ -10633,6 +10687,9 @@ export class GameScene extends Phaser.Scene {
           this.damagePlayer(e.damage);
         }
       }
+
+      // Contact damage against simulated teammates: flash only
+      if (this.fakeNpcs) this.fakeNpcs.tryHurtAt(e.sprite.x, e.sprite.y, hitDist);
 
       // Contact damage against summoned skeletons
       for (const sk of [...this.summonedSkeletons]) {
@@ -12930,6 +12987,20 @@ export class GameScene extends Phaser.Scene {
             continue;
           }
         }
+      } else if (p.fromPlayer && FakePlayerSystem.isFakeId(p.ownerId) && this.fakeNpcs) {
+        // A simulated teammate's shot: flashes, sparks and burns enemies for show but never damages them
+        for (const e of this.activeEnemies) {
+          if (!e.sprite.active || p.hitUids.has(e.uid)) continue;
+          if (Phaser.Math.Distance.Between(p.sprite.x, p.sprite.y, e.sprite.x, e.sprite.y) >= (e.isBoss ? 18 : 11)) continue;
+          p.hitUids.add(e.uid);
+          if (p.textureKey === 'proj_arrow') SoundSystem.playArrowHit();
+          this.fakeNpcs.impact(e, { color: p.color, burn: p.burns });
+          if (!p.boomerang) {
+            p.sprite.destroy();
+            this.projectiles.splice(i, 1);
+          }
+          break;
+        }
       } else if (!p.fromPlayer) {
         if (p.bubbled) continue;
         const targetActors: Array<LocalPlayerActor | null> = localCoopSession.active
@@ -12945,6 +13016,13 @@ export class GameScene extends Phaser.Scene {
             this.projectiles.splice(i, 1);
             break;
           }
+        }
+        if (!p.fromPlayer && p.sprite.active && this.fakeNpcs?.tryHurtAt(p.sprite.x, p.sprite.y, 10)) {
+          if (p.slimeSplatter) this.spawnSlimeSplatter(p.sprite.x, p.sprite.y, true);
+          if (p.sporeBurst) this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
+          p.sprite.destroy();
+          this.projectiles.splice(i, 1);
+          continue;
         }
         if (!p.fromPlayer && p.sprite.active) {
           for (const sk of [...this.summonedSkeletons]) {
