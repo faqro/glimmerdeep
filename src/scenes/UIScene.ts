@@ -175,7 +175,8 @@ export class UIScene extends Phaser.Scene {
         if (this.allyContainer) this.layoutHandheldHud();
         return;
       }
-      const uiScale = this.scale.width / 360;
+      // Fitted mobile canvases are wider than 4:3: scale by height and keep the 360x270 design centred.
+      const uiScale = Math.min(this.scale.width / 360, this.scale.height / 270);
       this.cameras.main.setZoom(uiScale);
       this.cameras.main.centerOn(180, 135);
     };
@@ -635,7 +636,7 @@ export class UIScene extends Phaser.Scene {
 
   private buildMapOverlay(): void {
     this.mapOverlay = this.add.container(0, 0).setVisible(false).setDepth(50);
-    const dim = this.add.rectangle(180, 135, isKaiOsBuild() || usesTouchShell() ? 720 : 360, isKaiOsBuild() || usesTouchShell() ? 720 : 270, 0x0b0917, 0.72).setInteractive();
+    const dim = this.add.rectangle(180, 135, isKaiOsBuild() || usesTouchShell() || this.scale.width > 360 ? 720 : 360, isKaiOsBuild() || usesTouchShell() || this.scale.width > 360 ? 720 : 270, 0x0b0917, 0.72).setInteractive();
     dim.on('pointerdown', () => this.closeMap());
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(isKaiOsBuild() ? 230 : 260, 196);
     this.mapTitleTxt = addPixelText(this, 180, 50, '', 8, 0xf49ac1, 0.5, 0.5, isKaiOsBuild() ? 216 : 240);
@@ -664,7 +665,7 @@ export class UIScene extends Phaser.Scene {
     this.pauseOverlay = this.add.container(0, 0).setVisible(false).setDepth(70);
     this.pauseButtons = [];
     this.basePauseButtons = [];
-    const dim = this.add.rectangle(180, 135, isKaiOsBuild() || usesTouchShell() ? 720 : 360, isKaiOsBuild() || usesTouchShell() ? 720 : 270, 0x0b0917, 0.75);
+    const dim = this.add.rectangle(180, 135, isKaiOsBuild() || usesTouchShell() || this.scale.width > 360 ? 720 : 360, isKaiOsBuild() || usesTouchShell() || this.scale.width > 360 ? 720 : 270, 0x0b0917, 0.75);
     this.pausePanel = this.add.rectangle(180, 135, 180, 138, 0x181430, 0.96).setStrokeStyle(2, 0x5d4e9e);
     this.pauseTitleTxt = addPixelText(this, 180, 80, 'PAUSED', 8, 0xf49ac1, 0.5, 0.5);
 
@@ -892,7 +893,7 @@ export class UIScene extends Phaser.Scene {
     this.shopOverlay.removeAll(true);
     this.shopCards = [];
     const kos = isKaiOsBuild();
-    const dim = this.add.rectangle(180, 135, kos || usesTouchShell() ? 720 : 360, kos || usesTouchShell() ? 720 : 270, 0x0b0917, 0.78);
+    const dim = this.add.rectangle(180, 135, kos || usesTouchShell() || this.scale.width > 360 ? 720 : 360, kos || usesTouchShell() || this.scale.width > 360 ? 720 : 270, 0x0b0917, 0.78);
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(kos ? 230 : 344, kos ? 246 : 218);
     const title = addPixelText(this, 180, kos ? 26 : 38, "MIMI'S MAGICAL WARES", 8, 0xffd275, 0.5, 0.5);
     const shopHint = kos
@@ -1247,9 +1248,15 @@ export class UIScene extends Phaser.Scene {
     this.lastPayload = payload;
     const isLocalCoop = !!payload.localPlayers && payload.localPlayers.length > 0;
 
+    const touchOverlay = isTouchOverlayActive() && !isLocalCoop;
+
     for (const node of this.singlePlayerNodes) {
       if ('setVisible' in node && typeof (node as Phaser.GameObjects.Image).setVisible === 'function') {
-        (node as Phaser.GameObjects.Image).setVisible(!isLocalCoop);
+        // The floating touch controls bring their own DOM inventory and vitals, so the Phaser copies are only for keyboard / gamepad play
+        // The hint rows keep their place in the centred design area
+        const hiddenByOverlay =
+          touchOverlay && node !== this.allyContainer && !this.hintRows.some((r) => r.icon === node || r.label === node);
+        (node as Phaser.GameObjects.Image).setVisible(!isLocalCoop && !hiddenByOverlay);
       }
     }
 
@@ -1298,19 +1305,20 @@ export class UIScene extends Phaser.Scene {
       }
 
       this.promptTxt.setText(label).setVisible(true);
+      const promptY = this.getPromptY(touchOverlay);
       if (action) {
         this.promptIcon.setTexture(getControlIconTexture(action)).setVisible(true);
         const iconW = this.promptIcon.displayWidth;
         const gap = 4;
         const totalW = iconW + gap + this.promptTxt.width;
         const leftX = Math.round(this.promptX - totalW / 2);
-        this.promptIcon.setPosition(Math.round(leftX + iconW / 2), this.promptY);
-        this.promptTxt.setOrigin(0, 0.5).setPosition(Math.round(leftX + iconW + gap), this.promptY);
-        this.promptBg.setPosition(this.promptX, this.promptY).setSize(totalW + 12, Math.max(14, this.promptTxt.height + 6)).setVisible(true);
+        this.promptIcon.setPosition(Math.round(leftX + iconW / 2), promptY);
+        this.promptTxt.setOrigin(0, 0.5).setPosition(Math.round(leftX + iconW + gap), promptY);
+        this.promptBg.setPosition(this.promptX, promptY).setSize(totalW + 12, Math.max(14, this.promptTxt.height + 6)).setVisible(true);
       } else {
         this.promptIcon.setVisible(false);
-        this.promptTxt.setOrigin(0.5, 0.5).setPosition(this.promptX, this.promptY);
-        this.promptBg.setPosition(this.promptX, this.promptY).setSize(this.promptTxt.width + 10, this.promptTxt.height + 6).setVisible(true);
+        this.promptTxt.setOrigin(0.5, 0.5).setPosition(this.promptX, promptY);
+        this.promptBg.setPosition(this.promptX, promptY).setSize(this.promptTxt.width + 10, this.promptTxt.height + 6).setVisible(true);
       }
     } else {
       this.promptIcon.setVisible(false);
@@ -1334,7 +1342,12 @@ export class UIScene extends Phaser.Scene {
     }
 
     const hasBoss = !!(payload.bossInfo && payload.bossInfo.hp > 0);
-    if (isLocalCoop) {
+    this.minimapPanel.setVisible(!touchOverlay);
+    this.minimapGfx.setVisible(!touchOverlay);
+    this.roomCoordTxt.setVisible(!touchOverlay);
+    if (touchOverlay) {
+      this.minimapGfx.clear();
+    } else if (isLocalCoop) {
       const mapCenterY = hasBoss ? 48 : 26;
       this.minimapPanel.setPosition(180, mapCenterY).setDisplaySize(44, 44);
       this.roomCoordTxt.setFontSize(6).setPosition(180, mapCenterY + 24);
@@ -1383,7 +1396,30 @@ export class UIScene extends Phaser.Scene {
 
   private pushMobileHudState(payload: UIStatePayload): void {
     const p = payload.player;
+    const overlay = isTouchOverlayActive();
+    const minimap: Array<{ x: number; y: number; color: number }> = [];
+    if (overlay) {
+      const cur = payload.currentRoom;
+      for (let y = 0; y < 6; y++) {
+        for (let x = 0; x < 6; x++) {
+          const r = payload.rooms[y]?.[x];
+          if (!r) continue;
+          if ((r.type === 'secret' || r.type === 'anvil') && !r.secretRevealed && !r.visited) continue;
+          if (!r.visited && !this.isAdjacentToVisited(payload.rooms, x, y)) continue;
+          let color = r.visited ? 0x5d4e9e : 0x2b2447;
+          if (r.type === 'boss') color = 0xff47b6;
+          else if (r.type === 'merchant') color = 0x6ef3ff;
+          else if (r.type === 'healing') color = 0x66ffd9;
+          else if (r.type === 'treasure' || r.type === 'secret') color = 0xffd275;
+          else if (r.type === 'anvil') color = 0x9ca3af;
+          if (r.gx === cur.gx && r.gy === cur.gy) color = 0xffffff;
+          minimap.push({ x, y, color });
+        }
+      }
+    }
     mobileInput.setHudState({
+      minimap: overlay ? minimap : undefined,
+      roomCoord: overlay ? `${String.fromCharCode(65 + payload.currentRoom.gx)}${payload.currentRoom.gy + 1}` : undefined,
       inGame: true,
       chatAvailable: net.mode !== 'solo' && !localCoopSession.active && settingsSystem.current.chatMessages,
       activeSlot: p.activeSlot,
@@ -1416,11 +1452,7 @@ export class UIScene extends Phaser.Scene {
   private updateSinglePlayerHUD(payload: UIStatePayload): void {
     const p = payload.player;
 
-    if (isTouchOverlayActive()) {
-      this.pushMobileHudState(payload);
-    }
-
-    if (usesTouchShell()) {
+    if (usesTouchShell() || isTouchOverlayActive()) {
       const allies = payload.allies.slice(0, 3);
       for (let i = 0; i < 3; i++) {
         const ally = allies[i];
@@ -1638,6 +1670,19 @@ export class UIScene extends Phaser.Scene {
         ch.stams[st].setTexture(st < fullStam ? 'ui_stam_full' : 'ui_stam_empty');
       }
     }
+  }
+
+  // With the floating touch controls the DOM inventory bar covers the bottom of the canvas, so the hint rides just above it.
+  private getPromptY(touchOverlay: boolean): number {
+    if (!touchOverlay) return this.promptY;
+    const bar = document.getElementById('mc-inv-bar');
+    const canvas = this.game.canvas;
+    if (!bar || !canvas) return this.promptY;
+    const barRect = bar.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    if (barRect.height <= 0 || canvasRect.height <= 0) return this.promptY;
+    const designY = ((barRect.top - canvasRect.top) / canvasRect.height) * 270;
+    return Math.min(this.promptY, Math.round(designY - 10));
   }
 
   private renderMinimap(rooms: RoomData[][], current: RoomData, ox = 305, oy = 14, step = 6, size = 5): void {

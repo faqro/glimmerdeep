@@ -15,6 +15,20 @@ export function initMobileControls(root: HTMLElement): void {
   root.innerHTML = `
     <div class="mc-columns" id="mc-columns">
       <div class="mc-col mc-col-left">
+        <div class="mc-ov-stats mc-hidden" id="mc-ov-stats">
+          <div class="mc-stats-group">
+            <div class="mc-hearts" id="mc-ov-hearts"></div>
+            <div class="mc-hearts" id="mc-ov-shields"></div>
+          </div>
+          <div class="mc-stats-group">
+            <div class="mc-hearts" id="mc-ov-stamina"></div>
+            <svg viewBox="0 0 12 12" width="16" height="16" class="mc-shard-svg" aria-hidden="true">
+              <polygon points="6,1 10,5 8,11 4,11 2,5" fill="#6ef3ff" stroke="#100d24" stroke-width="1"/>
+            </svg>
+            <span class="mc-shard-count" id="mc-ov-shard-count">0</span>
+          </div>
+          <div class="mc-statuses" id="mc-ov-statuses"></div>
+        </div>
         <div class="mc-stick-wrap">
           <div class="mc-stick-base" id="mc-stick-base">
             <div class="mc-stick-cross"></div>
@@ -53,6 +67,10 @@ export function initMobileControls(root: HTMLElement): void {
       </div>
 
       <div class="mc-col mc-col-right">
+        <div class="mc-ov-map mc-hidden" id="mc-ov-map">
+          <canvas id="mc-ov-map-canvas" width="42" height="42"></canvas>
+          <div class="mc-ov-coord" id="mc-ov-coord"></div>
+        </div>
         <div class="mc-dpad-wrap">
           <div class="mc-dpad" id="mc-dpad">
             <svg viewBox="0 0 160 160" class="mc-dpad-svg" aria-label="8-way attack D-pad">
@@ -179,6 +197,15 @@ export function initMobileControls(root: HTMLElement): void {
   const invBar = root.querySelector<HTMLElement>('#mc-inv-bar');
   const invNameEl = root.querySelector<HTMLElement>('#mc-inv-name');
   const invDescEl = root.querySelector<HTMLElement>('#mc-inv-desc');
+  const ovStats = root.querySelector<HTMLElement>('#mc-ov-stats');
+  const ovMap = root.querySelector<HTMLElement>('#mc-ov-map');
+  const ovMapCanvas = root.querySelector<HTMLCanvasElement>('#mc-ov-map-canvas');
+  const ovCoordEl = root.querySelector<HTMLElement>('#mc-ov-coord');
+  const heartsEls = [heartsEl, root.querySelector<HTMLElement>('#mc-ov-hearts')];
+  const shieldsEls = [shieldsEl, root.querySelector<HTMLElement>('#mc-ov-shields')];
+  const staminaEls = [staminaEl, root.querySelector<HTMLElement>('#mc-ov-stamina')];
+  const shardCountEls = [shardCountEl, root.querySelector<HTMLElement>('#mc-ov-shard-count')];
+  const statusesEls = [statusesEl, root.querySelector<HTMLElement>('#mc-ov-statuses')];
 
   const rarityColorMap: Record<string, string> = {
     common: '#ffffff',
@@ -202,10 +229,13 @@ export function initMobileControls(root: HTMLElement): void {
     backIcon?.classList.toggle('mc-hidden', inGame);
     statsBar?.classList.toggle('mc-hidden', !inGame || keyboardOpen);
     invBar?.classList.toggle('mc-hidden', !inGame || keyboardOpen);
+    ovStats?.classList.toggle('mc-hidden', !inGame);
+    ovMap?.classList.toggle('mc-hidden', !inGame || !state.minimap);
 
     if (!inGame) return;
 
-    if (heartsEl) {
+    for (const el of heartsEls) {
+      if (!el) continue;
       const numHearts = Math.min(10, Math.ceil(state.maxHp / 2));
       let html = '';
       for (let i = 0; i < numHearts; i++) {
@@ -218,19 +248,21 @@ export function initMobileControls(root: HTMLElement): void {
           html += '<svg viewBox="0 0 12 12" width="13" height="13" class="mc-heart-svg"><path d="M6 10.5L1.5 6.2C0.5 5.2 0.5 3.3 1.7 2.3 2.8 1.4 4.5 1.7 6 3.2 7.5 1.7 9.2 1.4 10.3 2.3 11.5 3.3 11.5 5.2 10.5 6.2Z" fill="#2b2447" stroke="#100d24" stroke-width="1"/></svg>';
         }
       }
-      heartsEl.innerHTML = html;
+      el.innerHTML = html;
     }
 
-    if (shieldsEl) {
+    for (const el of shieldsEls) {
+      if (!el) continue;
       const shieldCount = Math.min(6, Math.max(0, state.shield));
       let html = '';
       for (let i = 0; i < shieldCount; i++) {
         html += '<svg viewBox="0 0 12 12" width="13" height="13" class="mc-heart-svg"><path d="M2 2h8v4c0 2.8-4 5-4 5S2 8.8 2 6V2z" fill="#6ef3ff" stroke="#100d24" stroke-width="1"/></svg>';
       }
-      shieldsEl.innerHTML = html;
+      el.innerHTML = html;
     }
 
-    if (staminaEl) {
+    for (const el of staminaEls) {
+      if (!el) continue;
       const fullStam = Math.floor(state.stamina);
       const maxStam = Math.max(1, Math.min(6, Math.round(state.maxStamina)));
       let html = '';
@@ -238,15 +270,16 @@ export function initMobileControls(root: HTMLElement): void {
         const fill = i < fullStam ? '#ffe066' : '#2b2447';
         html += `<svg viewBox="0 0 12 12" width="13" height="13" class="mc-stam-svg"><polygon points="7,1 3,7 6,7 5,11 9,5 6,5" fill="${fill}" stroke="#100d24" stroke-width="0.9"/></svg>`;
       }
-      staminaEl.innerHTML = html;
+      el.innerHTML = html;
     }
 
-    if (shardCountEl) {
-      shardCountEl.textContent = String(state.shards);
+    for (const el of shardCountEls) {
+      if (el) el.textContent = String(state.shards);
     }
 
-    if (statusesEl) {
-      statusesEl.innerHTML = state.statusEffects
+    for (const el of statusesEls) {
+      if (!el) continue;
+      el.innerHTML = state.statusEffects
         .slice(0, 4)
         .map((eff) => {
           const hex = `#${eff.color.toString(16).padStart(6, '0')}`;
@@ -254,6 +287,20 @@ export function initMobileControls(root: HTMLElement): void {
         })
         .join('');
     }
+
+    if (ovMapCanvas && state.minimap) {
+      const ctx = ovMapCanvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, ovMapCanvas.width, ovMapCanvas.height);
+        ctx.fillStyle = 'rgba(20, 16, 41, 0.75)';
+        ctx.fillRect(0, 0, ovMapCanvas.width, ovMapCanvas.height);
+        for (const c of state.minimap) {
+          ctx.fillStyle = `#${c.color.toString(16).padStart(6, '0')}`;
+          ctx.fillRect(3 + c.x * 6, 3 + c.y * 6, 5, 5);
+        }
+      }
+    }
+    if (ovCoordEl) ovCoordEl.textContent = state.roomCoord ?? '';
 
     slotEls.forEach((slotEl, i) => {
       slotEl.classList.toggle('active', state.activeSlot === i);

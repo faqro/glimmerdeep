@@ -740,6 +740,49 @@ const MOBILE_CSS = `
     border-color: rgba(93, 78, 158, 0.8);
     pointer-events: none;
   }
+
+  /* Overlay-only HUD: vitals sit just above the joystick, the minimap just above the D-pad */
+  .mc-ov-stats,
+  .mc-ov-map {
+    display: none;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-ov-stats {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 3px 6px;
+    background: rgba(20, 16, 41, 0.6);
+    border: 2px solid rgba(74, 59, 125, 0.8);
+    pointer-events: none;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-ov-map {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    pointer-events: none;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-ov-map canvas {
+    width: 63px;
+    height: 63px;
+    image-rendering: pixelated;
+    border: 2px solid rgba(93, 78, 158, 0.8);
+  }
+
+  .mc-ov-coord {
+    font-size: 10px;
+    font-weight: bold;
+    color: #ffe066;
+  }
+
+  #mobile-shell.mc-touch-overlay .mc-ov-stats.mc-hidden,
+  #mobile-shell.mc-touch-overlay .mc-ov-map.mc-hidden {
+    display: none;
+  }
 `;
 
 function updateTouchOverlayClass(): void {

@@ -7,7 +7,7 @@ import { getPetById, getSavedPetId, PetDef } from '../data/pets';
 import { ROOM_TEMPLATES } from '../data/roomTemplates';
 import { WEAPONS } from '../data/weapons';
 import { SoundSystem } from '../audio/SoundSystem';
-import { getHandheldViewportSize, isHandheldViewport } from '../utils/TvLayout';
+import { getHandheldViewportSize, isHandheldViewport, isWideTvLayout } from '../utils/TvLayout';
 import { setNativeBackIntercept } from '../utils/TvDevice';
 import { isMobileBuild, isMobileMode, mobileInput } from '../mobile/MobileInput';
 import { kaiAds } from '../kaios/KaiAds';
@@ -558,6 +558,8 @@ export class GameScene extends Phaser.Scene {
   private lanceChargeMs = 0;
   private lanceAngle = 0;
   private lanceHitUids = new Set<string>();
+  private lanceSlot = 0;
+  private lanceDurabilityPaid = false;
   private lanceImpaled = new Set<ActiveEnemy>();
   private lanceStabMs = 0;
   private lanceTrail: Array<{ x: number; y: number }> = [];
@@ -627,6 +629,12 @@ export class GameScene extends Phaser.Scene {
   // Handheld Mode: the canvas matches the phone's game container and the room is scaled up to fill it.
   private isHandheldView(): boolean {
     return isHandheldViewport() && !localCoopSession.active;
+  }
+
+  // Handheld Mode off on a phone: the canvas fills the whole (landscape) screen instead of leaving black bars at the sides,
+  // so scrolling rooms show more of the room. The camera zoom is unchanged.
+  private isWideMobileView(): boolean {
+    return isMobileBuild() && !isHandheldViewport() && !isKaiOsBuild() && !isWideTvLayout() && !localCoopSession.active;
   }
 
   // A normal 11x11-tile room (176px) fills most of the short side of the canvas with a little breathing room around
@@ -828,7 +836,7 @@ export class GameScene extends Phaser.Scene {
         this.scale.setGameSize(KAIOS_W, getKaiOsHeight());
       }
       this.cameras.main.setViewport(0, view.y, KAIOS_W, view.size);
-    } else if (this.isHandheldView()) {
+    } else if (this.isHandheldView() || this.isWideMobileView()) {
       const { w, h } = getHandheldViewportSize();
       if (this.scale.width !== w || this.scale.height !== h) {
         this.scale.setGameSize(w, h);
@@ -2239,7 +2247,12 @@ export class GameScene extends Phaser.Scene {
       const by = this.roomHeightPx < viewH ? -(viewH - this.roomHeightPx) / 2 : edgeToEdge ? 0 : -18;
       const bw = Math.max(this.roomWidthPx + hudPadX * 2, viewW);
       const bh = Math.max(this.roomHeightPx + (edgeToEdge ? 0 : 36), viewH);
-      cam.setBounds(bx, by, bw, bh);
+      if (this.isWideMobileView()) {
+        // Phones with the widened canvas keep the player centred even in the corners of a scrolling room
+        cam.removeBounds();
+      } else {
+        cam.setBounds(bx, by, bw, bh);
+      }
       cam.startFollow(this.playerSprite, true, 0.16, 0.16);
     } else {
       if (isKaiOsBuild()) this.cameras.main.setZoom(getKaiOsRoomView().zoom);
@@ -2400,7 +2413,7 @@ export class GameScene extends Phaser.Scene {
         solidWallTiles.add(`20,${ty}`);
       }
     }
-    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' && room.type !== 'puzzle' && room.type !== 'maze' && room.type !== 'anvil') {
+    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' &&     room.type !== 'puzzle' && room.type !== 'maze' && room.type !== 'anvil' && !(room.type === 'secret' && room.puzzleKind)) {
       for (const p of template.pillars) {
         const px = p.tx * 16 + 8;
         const py = p.ty * 16 + 8;
@@ -2758,7 +2771,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Pillars & Props (skip pillars in boss/healing/puzzle rooms, normal merchant rooms, hallway, test room, and tutorial room)
-    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' && room.type !== 'puzzle' && room.type !== 'maze' && room.type !== 'anvil') {
+    if (!room.isTestRoom && !room.isTutorialRoom && room.type !== 'start' && room.type !== 'boss' && (room.type !== 'merchant' || room.enemies.length > 0) && room.type !== 'healing' &&     room.type !== 'puzzle' && room.type !== 'maze' && room.type !== 'anvil' && !(room.type === 'secret' && room.puzzleKind)) {
       for (const p of template.pillars) {
         const px = p.tx * 16 + 8;
         const py = p.ty * 16 + 8;
@@ -3943,7 +3956,7 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  // Umbral Lance: a short, fast charge that skewers every enemy it passes through. Costs 1 stamina and 1 durability, then a 0.5s cooldown.
+  // Umbral Lance: a short, fast charge that skewers every enemy it passes through. Costs 1 stamina; spends 1 durability only on hitting an enemy or when a Tiny Comet is held. Then a 0.5s cooldown.
   private tryLanceCharge(angle: number): boolean {
     if (this.attackCooldownMs > 0 || this.dodgeMs > 0 || this.playerState.downed) return false;
     const slot = this.playerState.activeSlot;
@@ -3988,11 +4001,10 @@ export class GameScene extends Phaser.Scene {
       this.broadcastItemFx('tiny_comet');
     }
     this.cameras.main.shake(260, 0.012);
-    const broke = consumeUse(this.playerState.inventory, slot, 1);
-    if (broke) {
-      SoundSystem.playBreak();
-      this.ui.showToast(`${w.name} broke!`, '#ffe066');
-    }
+    // Durability is only spent when holding a Tiny Comet, otherwise on the charge's first enemy hit
+    this.lanceSlot = slot;
+    this.lanceDurabilityPaid = false;
+    if (cometIdx !== -1) this.spendLanceDurability();
     net.broadcastAttack({
       peerId: this.playerState.id,
       gx: this.currentRoom.gx,
@@ -4003,6 +4015,17 @@ export class GameScene extends Phaser.Scene {
       weaponId: 'umbral_lance',
     });
     return true;
+  }
+
+  private spendLanceDurability(): void {
+    if (this.lanceDurabilityPaid) return;
+    const item = this.playerState.inventory[this.lanceSlot];
+    if (!item || item.id !== 'umbral_lance') return;
+    this.lanceDurabilityPaid = true;
+    if (consumeUse(this.playerState.inventory, this.lanceSlot, 1)) {
+      SoundSystem.playBreak();
+      this.ui.showToast(`${WEAPONS.umbral_lance.name} broke!`, '#ffe066');
+    }
   }
 
   private updateLanceCharge(delta: number): void {
@@ -4027,6 +4050,7 @@ export class GameScene extends Phaser.Scene {
       if (u >= 2 && u <= 44 && Math.abs(v) <= half) {
         // Directly in front: skewered. Regular enemies are carried on the tip and keep being stabbed; bosses just take the hit
         this.lanceHitUids.add(e.uid);
+        this.spendLanceDurability();
         this.spawnParticles(e.sprite.x, e.sprite.y, 0xc4a1ff, 6);
         this.damageEnemy(e, w.damage, e.isBoss ? a : undefined);
         if (!e.isBoss && e.sprite.active) this.lanceImpaled.add(e);
@@ -4034,6 +4058,7 @@ export class GameScene extends Phaser.Scene {
       } else if (u >= -4 && u <= 46 && Math.abs(v) <= (e.isBoss ? 30 : 24)) {
         // Slightly off to one side: thrown out in that direction
         this.lanceHitUids.add(e.uid);
+        this.spendLanceDurability();
         this.spawnParticles(e.sprite.x, e.sprite.y, 0xc4a1ff, 4);
         const sideA = a + (v > 0 ? Math.PI / 2 : -Math.PI / 2);
         this.damageEnemy(e, 1, sideA);
@@ -7100,10 +7125,7 @@ export class GameScene extends Phaser.Scene {
   // Fully restores the held item's durability. The anvil can only ever be used once, by one player.
   private useAnvil(): void {
     const room = this.currentRoom;
-    if (room.anvilUsed) {
-      this.ui.showToast('The anvil has already been used', '#9ca3af');
-      return;
-    }
+    if (room.anvilUsed) return;
     const item = this.playerState.inventory[this.playerState.activeSlot];
     if (!item) {
       this.ui.showToast('Hold an item to repair it', '#ffe066');
@@ -13116,6 +13138,13 @@ export class GameScene extends Phaser.Scene {
     } else {
       holders.push({ sprite: this.playerSprite, inv: this.playerState.inventory, slot: this.playerState.activeSlot, downed: this.playerState.downed });
     }
+    // Remote players' eyes are visible to everyone in the room
+    for (const [peerId, snap] of this.remotePlayers) {
+      const vis = this.remoteSprites.get(peerId);
+      if (!vis || !vis.sprite.active || !vis.sprite.visible) continue;
+      if (snap.gx !== this.currentRoom.gx || snap.gy !== this.currentRoom.gy) continue;
+      holders.push({ sprite: vis.sprite, inv: snap.inventory, slot: snap.activeSlot, downed: snap.downed });
+    }
 
     const now = this.time.now;
     const w = this.roomWidthPx;
@@ -13558,7 +13587,7 @@ export class GameScene extends Phaser.Scene {
 
   private updatePuzzleBlocks(): void {
     if (
-      this.currentRoom.type !== 'puzzle' ||
+      (this.currentRoom.type !== 'puzzle' && this.currentRoom.type !== 'secret') ||
       this.currentRoom.puzzleKind !== 'block_push' ||
       this.currentRoom.puzzleSolved ||
       this.blockPushCooldownMs > 0 ||
@@ -14661,8 +14690,8 @@ export class GameScene extends Phaser.Scene {
         return '[PROHIBITED] Fountain already used';
       }
     }
-    if (this.specialObjs.anvil && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
-      return this.currentRoom.anvilUsed ? '[PROHIBITED] Anvil already used' : '[E] Repair held item at Anvil';
+    if (this.specialObjs.anvil && !this.currentRoom.anvilUsed && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
+      return '[E] Repair held item at Anvil';
     }
     if (this.specialObjs.altar && Phaser.Math.Distance.Between(px, py, 88, 84) < 32) {
       if (!this.hasActorUsedEvent(this.currentRoom, resolvedActorId)) {

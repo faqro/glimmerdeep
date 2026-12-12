@@ -557,7 +557,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     description: 'Charge through foes (replaces dash)',
     style: 'lance_charge',
     damage: 4,
-    maxUses: 8,
+    maxUses: 10,
     cooldownMs: 500,
     range: 96,
     staminaCost: 1,

@@ -32,6 +32,9 @@ export interface MobileHudState {
   maxStamina: number;
   shards: number;
   statusEffects: MobileStatusBadge[];
+  // Touch overlay only: the minimap cells (6x6 grid, colours as on the Phaser minimap) and the current room label
+  minimap?: Array<{ x: number; y: number; color: number }>;
+  roomCoord?: string;
 }
 
 export function isMobileBuild(): boolean {

@@ -24,6 +24,11 @@ export interface GameSettings {
   autoAim: boolean;
 }
 
+// Mirrors isMobileBuild() (which can't be imported here without a circular dependency)
+const IS_MOBILE_DEFAULT =
+  import.meta.env.VITE_MOBILE === 'true' ||
+  (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mobile') === 'true');
+
 const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   musicVolume: 100,
@@ -38,8 +43,8 @@ const DEFAULT_SETTINGS: GameSettings = {
   hideUsernames: false,
   hideEnvironmentText: false,
   smartphoneControllers: false,
-  mobileControls: true,
-  autoAim: false,
+  mobileControls: false,
+  autoAim: IS_MOBILE_DEFAULT,
 };
 
 const PROFANITY_B64 =
