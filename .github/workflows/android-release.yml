@@ -548,6 +548,10 @@ jobs:
           else
             sed -i '/^\[package\]/a icon = "@image/icon.png"' vega-app/manifest.toml
           fi
+          APP_VERSION=$(node -p "require('./package.json').version")
+          sed -i "s|^version *=.*|version = \"${APP_VERSION}\"|" vega-app/manifest.toml
+          sed -i "s|^build-number *=.*|build-number = $(( ${{ github.run_number }} + 100 ))|" vega-app/manifest.toml
+          grep -nE '^(version|build-number)' vega-app/manifest.toml
           cd vega-app
           npm install
           npm run build:app

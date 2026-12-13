@@ -2,7 +2,7 @@ schema-version = 1
 
 [package]
 title = "Glimmerdeep"
-version = "1.7.1"
+version = "1.0.0"
 id = "com.orion.glimmerdeep"
 package-type = "application"
 icon = "assets/icon.png"

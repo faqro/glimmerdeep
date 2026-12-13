@@ -17,6 +17,7 @@ dist
 dist-ssr
 dist-mobile
 dist-kaios
+dist-vega
 release-electron
 release-artifacts
 steam-build
