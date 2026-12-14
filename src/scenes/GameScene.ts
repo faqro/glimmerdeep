@@ -1635,7 +1635,19 @@ export class GameScene extends Phaser.Scene {
           block.ty = ev.y;
           if (ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy) {
             const vis = this.specialObjs.blocks.find((b) => b.id === ev.targetId);
-            vis?.sprite.setPosition(block.tx * 16 + 8, block.ty * 16 + 8);
+            if (vis) {
+              // Same slide as the local push so remote pushes animate instead of snapping
+              this.tweens.killTweensOf(vis.sprite);
+              const targetBlockY = block.ty * 16 + 8;
+              vis.sprite.setDepth(6 + (targetBlockY + 4) / 1000);
+              this.tweens.add({
+                targets: vis.sprite,
+                x: block.tx * 16 + 8,
+                y: targetBlockY,
+                duration: 110,
+                ease: 'Quad.easeOut',
+              });
+            }
             this.refreshBlockGoalVisuals();
             this.checkBlockPuzzleSolved();
           }
