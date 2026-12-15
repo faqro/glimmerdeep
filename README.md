@@ -10,6 +10,7 @@ Available on:
 - [Nintendo 3DS](https://github.com/faqro/glimmerdeep-3ds/releases/latest) (Solo/Online)
 - [Nintendo Wii](https://github.com/faqro/glimmerdeep-wii/releases/latest) (Solo/Online/Local)
 - [Nintendo Wii U](https://github.com/faqro/glimmerdeep-wiiu/releases/latest) (Solo/Online/Local)
+- [Playstation Vita](https://github.com/faqro/glimmerdeep-psvita/releases/latest) (Solo/Online)
 - [Fire OS (Mobile/Fire TV)](https://www.amazon.com/dp/B0HBQNVH68/) (Solo/Online, Local for Fire TV)
 - [Microsoft Store](https://www.microsoft.com/store/productid/9n7hmz3wn4zj) (Solo/Online)
 
@@ -17,7 +18,6 @@ Coming soon:
 - [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
 - [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [KaiOS](https://webstore.kaiostech.com/apps?bundle_id=kaios.app.glimmerdeep) (Solo/Online)
-- PS Vita (Solo/Online)
 
 In consideration:
 - PS3 (Solo/Online/Local)
