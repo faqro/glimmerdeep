@@ -372,6 +372,7 @@ export class GameScene extends Phaser.Scene {
     {
       sprite: Phaser.GameObjects.Sprite;
       label: Phaser.GameObjects.BitmapText;
+      labelBg: Phaser.GameObjects.Rectangle;
       targetX: number;
       targetY: number;
       vx: number;
@@ -999,9 +1000,11 @@ export class GameScene extends Phaser.Scene {
     }
     this.physics.add.collider(this.enemyGroup, this.wallGroup);
     this.physics.add.collider(this.enemyGroup, this.crateGroup);
+    this.physics.add.collider(this.enemyGroup, this.pushBlockGroup);
     this.physics.add.collider(this.enemyGroup, this.doorBlockGroup);
     this.physics.add.collider(this.skeletonGroup, this.wallGroup);
     this.physics.add.collider(this.skeletonGroup, this.crateGroup);
+    this.physics.add.collider(this.skeletonGroup, this.pushBlockGroup);
     this.physics.add.collider(this.skeletonGroup, this.doorBlockGroup);
     this.physics.add.collider(this.skeletonGroup, this.skeletonGroup);
 
@@ -1404,6 +1407,7 @@ export class GameScene extends Phaser.Scene {
       if (vis) {
         vis.sprite.destroy();
         vis.label.destroy();
+        vis.labelBg.destroy();
         this.remoteSprites.delete(peerId);
       }
       const name = leaving?.name ?? lastState?.name ?? 'A player';
@@ -1695,6 +1699,7 @@ export class GameScene extends Phaser.Scene {
           if (vis) {
             vis.sprite.destroy();
             vis.label.destroy();
+            vis.labelBg.destroy();
             this.remoteSprites.delete(peerId);
           }
         }
@@ -14154,6 +14159,22 @@ export class GameScene extends Phaser.Scene {
     this.testSpawnCooldownMs = 450;
   }
 
+  // An unlocked doorway only transfers once the player has walked past the middle of the one-tile gap (the arrow),
+  // i.e. into the half of the gap that faces away from the room.
+  private isInsideDoorTrigger(d: { dir: Direction; x: number; y: number; w: number; h: number }, px: number, py: number): boolean {
+    if (Math.abs(px - d.x) > d.w / 2 || Math.abs(py - d.y) > d.h / 2) return false;
+    switch (d.dir) {
+      case 'north':
+        return py <= d.y;
+      case 'south':
+        return py >= d.y;
+      case 'west':
+        return px <= d.x;
+      default:
+        return px >= d.x;
+    }
+  }
+
   private checkDoorTransitions(): void {
     if (this.doorCooldownMs > 0 || this.currentRoom.doorsLocked) return;
 
@@ -14165,7 +14186,7 @@ export class GameScene extends Phaser.Scene {
       const px = pos.x;
       const py = pos.y;
       for (const d of this.doorZones) {
-        if (Phaser.Geom.Rectangle.Contains(d.rect, px, py)) {
+        if (this.isInsideDoorTrigger(d, px, py)) {
           if (d.isTestExit) {
             this.despawnAllTestEnemies();
             this.isTestRoom = false;
@@ -14483,6 +14504,7 @@ export class GameScene extends Phaser.Scene {
         if (vis) {
           vis.sprite.destroy();
           vis.label.destroy();
+          vis.labelBg.destroy();
           this.remoteSprites.delete(peerId);
         }
       }
@@ -14496,12 +14518,17 @@ export class GameScene extends Phaser.Scene {
       if (sameRoom) {
         if (!vis) {
           const sp = this.add.sprite(st.x, st.y, `player_${st.paletteId}`, 0).setDepth(6 + (st.y + 6) / 1000);
-          const lb = addPixelText(this, st.x, st.y - 16, st.name, 8, 0xffe066, 0.5, 0.5)
+          const lb = addPixelText(this, st.x, st.y - 16, st.name, 6, 0xffe066, 0.5, 0.5)
             .setDepth(11)
+            .setVisible(!settingsSystem.current.hideUsernames);
+          const lbBg = this.add
+            .rectangle(st.x, st.y - 16, lb.width + 4, lb.height + 2, 0x000000, 0.18)
+            .setDepth(10.9)
             .setVisible(!settingsSystem.current.hideUsernames);
           vis = {
             sprite: sp,
             label: lb,
+            labelBg: lbBg,
             targetX: st.x,
             targetY: st.y,
             vx: st.vx ?? 0,
@@ -14548,6 +14575,11 @@ export class GameScene extends Phaser.Scene {
         vis.label.setDepth(st.downed ? 8 : 11);
         vis.label.setPosition(vis.sprite.x, vis.sprite.y - 16);
         vis.label.setVisible(!settingsSystem.current.hideUsernames);
+        vis.labelBg
+          .setDepth(st.downed ? 7.9 : 10.9)
+          .setPosition(vis.label.x, vis.label.y)
+          .setSize(vis.label.width + 4, vis.label.height + 2)
+          .setVisible(!settingsSystem.current.hideUsernames);
 
         if (!isRipAnimating) {
           const remoteGiant = !st.downed && StatusEffectManager.has(st.statusEffects, 'giant');
@@ -14584,6 +14616,7 @@ export class GameScene extends Phaser.Scene {
       } else if (vis) {
         vis.sprite.destroy();
         vis.label.destroy();
+        vis.labelBg.destroy();
         this.remoteSprites.delete(peerId);
       }
     }
