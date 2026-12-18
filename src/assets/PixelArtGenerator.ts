@@ -5,6 +5,7 @@ import { DLC_CHARACTERS, DlcCharacterId, CustomSkinId, PLAYER_PALETTES } from '.
 import { CUSTOM_SKINS } from './customSkinArt';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { PlayerPalette } from '../types/game';
+import { BIOMES } from '../data/biomes';
 
 /**
  * Generates crisp 16-bit pixel art textures and spritesheets at boot.
@@ -96,6 +97,225 @@ export class PixelArtGenerator {
     return { canvas, ctx, tex };
   }
 
+  // Healing shrine (obj_shrine_N) and event altar (obj_altar_N), 16x20, drawn with a top face and a front face
+  // like the crates/obstacles. Stone follows the floor's wall colours and the glow follows its accent.
+  private drawShrineAndAltar(levelIndex: number): void {
+    const biome = BIOMES[levelIndex];
+    if (!biome) return;
+    const rgb = (c: number): [number, number, number] => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+    const toCss = (v: [number, number, number]): string => `rgb(${v.map((n) => Math.max(0, Math.min(255, Math.round(n)))).join(',')})`;
+    const scale = (v: [number, number, number], f: number): [number, number, number] => [v[0] * f, v[1] * f, v[2] * f];
+    const blend = (a: [number, number, number], b: [number, number, number], t: number): [number, number, number] => [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ];
+    const accent = rgb(biome.accent);
+    let stone = blend(rgb(biome.wallTop), rgb(biome.floorLight), 0.2);
+    const lum = 0.3 * stone[0] + 0.59 * stone[1] + 0.11 * stone[2];
+    if (lum < 70) stone = blend(stone, accent, 0.3);
+    const outline = toCss(scale(rgb(biome.floorDark), 0.5));
+    const top = toCss(scale(stone, 1.1));
+    const topHi = toCss(scale(stone, 1.45));
+    const front = toCss(scale(stone, 0.65));
+    const frontLo = toCss(scale(stone, 0.45));
+    const glow = toCss(accent);
+    const glowHi = toCss(blend(accent, [255, 255, 255], 0.6));
+    const glowLo = toCss(scale(accent, 0.6));
+
+    const draw = (key: string, paint: (r: (x: number, y: number, w: number, h: number, c: string) => void) => void): void => {
+      const { ctx, tex } = this.createCanvas(key, 16, 20);
+      paint((x, y, w, h, c) => {
+        ctx.fillStyle = c;
+        ctx.fillRect(x, y, w, h);
+      });
+      tex.refresh();
+    };
+
+    draw(`obj_shrine_${levelIndex}`, (r) => {
+      // Floating heart above the pedestal
+      const heart = ['.oo..oo.', 'oHHooGGo', 'oHGGGGGo', 'oGGGGGGo', '.oGGGGo.', '..oGGo..', '...oo...'];
+      heart.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) {
+          const ch = row[x];
+          if (ch === '.') continue;
+          r(4 + x, y, 1, 1, ch === 'o' ? glowLo : ch === 'H' ? glowHi : glow);
+        }
+      });
+      // Pedestal: top face, then front face
+      r(1, 8, 14, 11, outline);
+      r(2, 9, 12, 4, top);
+      r(2, 9, 12, 1, topHi);
+      r(2, 13, 12, 5, front);
+      r(2, 17, 12, 1, frontLo);
+      r(8, 14, 1, 3, frontLo);
+      r(4, 15, 1, 1, frontLo);
+      // Glow pool on the top face under the heart, and a plus emblem on the front
+      r(6, 10, 4, 2, glowLo);
+      r(7, 10, 2, 1, glow);
+      r(7, 14, 2, 3, glow);
+      r(6, 15, 4, 1, glow);
+    });
+
+    draw(`obj_altar_${levelIndex}`, (r) => {
+      // Standing slab
+      r(3, 1, 10, 14, outline);
+      r(4, 2, 8, 3, top);
+      r(4, 2, 8, 1, topHi);
+      r(4, 5, 8, 9, front);
+      r(4, 13, 8, 1, frontLo);
+      r(5, 5, 1, 2, frontLo);
+      r(11, 9, 1, 3, frontLo);
+      // Glowing rune on the front face
+      r(7, 6, 2, 1, glow);
+      r(6, 7, 1, 3, glow);
+      r(9, 7, 1, 3, glow);
+      r(7, 10, 2, 1, glow);
+      r(7, 8, 2, 1, glowHi);
+      // Plinth: top face, then front face
+      r(1, 13, 14, 6, outline);
+      r(2, 14, 12, 2, top);
+      r(2, 14, 12, 1, topHi);
+      r(2, 16, 12, 2, front);
+      r(2, 17, 12, 1, frontLo);
+    });
+  }
+
+  // Crumbling stone slab the player spawns on (floors 2-6). 34x32: a 22px top face plus a 10px front face.
+  // The sprite origin is set in GameScene so the top-face centre sits on the room centre.
+  private drawSpawnPlatform(levelIndex: number): void {
+    const biome = BIOMES[levelIndex];
+    if (!biome) return;
+    const { ctx, tex } = this.createCanvas(`obj_platform_${levelIndex}`, 58, 38);
+    ctx.translate(12, 0);
+    const hex = (c: number): [number, number, number] => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+    const shade = (c: number, f: number): string => {
+      const [r, g, b] = hex(c);
+      const cl = (v: number) => Math.max(0, Math.min(255, Math.round(v * f)));
+      return `rgb(${cl(r)},${cl(g)},${cl(b)})`;
+    };
+    const mix = (a: number, b: number, t: number): string => {
+      const [ar, ag, ab] = hex(a);
+      const [br, bg, bb] = hex(b);
+      return `rgb(${Math.round(ar + (br - ar) * t)},${Math.round(ag + (bg - ag) * t)},${Math.round(ab + (bb - ab) * t)})`;
+    };
+    let seed = (0x51ab + levelIndex * 7919) >>> 0;
+    const rnd = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const TOP_H = 22;
+    const W = 34;
+    const H = 32;
+    const rect = (x: number, y: number, w: number, h: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w, h);
+    };
+
+    // Floor 7's wall colour is nearly black, so its stone is lifted to stay visible
+    const wallTop = levelIndex === 6 ? 0x5a4a8a : biome.wallTop;
+    const outline = shade(biome.floorDark, 0.55);
+    const topBase = mix(wallTop, biome.floorLight, 0.25);
+    const topHi = shade(wallTop, 1.35);
+    const topLo = shade(wallTop, 0.8);
+    const frontBase = shade(wallTop, 0.55);
+    const frontLo = shade(wallTop, 0.38);
+    const crack = shade(wallTop, 0.6);
+    const mossColor = mix(wallTop, biome.accent, 0.35);
+
+    // Silhouette: outline then fill
+    rect(0, 0, W, H, outline);
+    rect(1, 1, W - 2, TOP_H - 1, topBase);
+    rect(1, TOP_H, W - 2, H - TOP_H - 1, frontBase);
+
+    // Top face: slab seams and stone speckle
+    rect(1, 1, W - 2, 1, topHi);
+    rect(1, 1, 1, TOP_H - 1, topHi);
+    for (const sy of [8, 15]) rect(1, sy, W - 2, 1, topLo);
+    for (const [sy, xs] of [[1, [12, 24]], [9, [7, 19, 28]], [16, [13, 23]]] as Array<[number, number[]]>) {
+      for (const sx of xs) rect(sx, sy, 1, sy === 1 ? 7 : sy === 9 ? 6 : 5, topLo);
+    }
+    for (let i = 0; i < 40; i++) {
+      const x = 2 + Math.floor(rnd() * (W - 4));
+      const y = 2 + Math.floor(rnd() * (TOP_H - 3));
+      rect(x, y, 1, 1, rnd() < 0.5 ? topHi : topLo);
+    }
+
+    // Front face: block seams, darker toward the bottom
+    rect(1, TOP_H, W - 2, 1, shade(wallTop, 0.9));
+    rect(1, H - 4, W - 2, 3, frontLo);
+    for (const sx of [10, 22]) rect(sx, TOP_H + 1, 1, H - TOP_H - 5, frontLo);
+    rect(1, TOP_H + 4, W - 2, 1, frontLo);
+    for (let i = 0; i < 16; i++) {
+      const x = 2 + Math.floor(rnd() * (W - 4));
+      const y = TOP_H + 1 + Math.floor(rnd() * (H - TOP_H - 3));
+      rect(x, y, 1, 1, rnd() < 0.5 ? frontLo : shade(wallTop, 0.7));
+    }
+
+    // Cracks wandering across the top face
+    for (let c = 0; c < 3; c++) {
+      let x = 4 + Math.floor(rnd() * (W - 8));
+      let y = 2 + Math.floor(rnd() * 4);
+      const len = 8 + Math.floor(rnd() * 8);
+      for (let i = 0; i < len && y < TOP_H + 4; i++) {
+        rect(x, y, 1, 1, crack);
+        y += 1;
+        if (rnd() < 0.5) x += rnd() < 0.5 ? -1 : 1;
+        if (x < 2 || x > W - 3) break;
+      }
+    }
+
+    // Moss/glow flecks in the theme accent
+    for (let i = 0; i < 7; i++) {
+      const x = 2 + Math.floor(rnd() * (W - 4));
+      const y = 2 + Math.floor(rnd() * (H - 5));
+      rect(x, y, 1 + (rnd() < 0.4 ? 1 : 0), 1, mossColor);
+    }
+
+    // Crumbled chips: knock pixels out of corners, edges and the bottom lip
+    const chip = (x: number, y: number, w: number, h: number) => ctx.clearRect(x, y, w, h);
+    chip(0, 0, 3, 2);
+    chip(0, 0, 1, 4);
+    chip(W - 4, 0, 4, 2);
+    chip(W - 1, 0, 1, 5);
+    chip(0, H - 3, 4, 3);
+    chip(W - 5, H - 2, 5, 2);
+    chip(W - 2, H - 5, 2, 5);
+    for (let i = 0; i < 6; i++) {
+      const x = 4 + Math.floor(rnd() * (W - 8));
+      chip(x, H - 1 - (rnd() < 0.5 ? 1 : 0), 1 + Math.floor(rnd() * 2), 2);
+    }
+    for (let i = 0; i < 4; i++) {
+      const x = 3 + Math.floor(rnd() * (W - 6));
+      rect(x, 0, 1, 1, outline);
+      chip(x + 1, 0, 1, 1);
+    }
+
+    // Stairs on the front and both sides: three steps each, treads in the platform-top colour
+    for (let i = 0; i < 3; i++) {
+      const w = 12 + i * 4;
+      const x = Math.floor((W - w) / 2);
+      const y = TOP_H + i * 5;
+      rect(x - 1, y, w + 2, i === 2 ? 6 : 5, outline);
+      rect(x, y, w, 2, topBase);
+      rect(x, y + 2, w, 3, frontBase);
+      rect(x, y + 4, w, 1, frontLo);
+    }
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const x = side < 0 ? -4 * (i + 1) : W + 4 * i;
+        const y = TOP_H + 3 + i * 2;
+        const h = H - y;
+        rect(x - (side < 0 ? 1 : 0), y - 1, 5, h + 1, outline);
+        rect(x, y, 4, 2, topBase);
+        rect(x, y + 2, 4, h - 2, frontBase);
+        rect(x, H - 1, 4, 1, frontLo);
+      }
+    }
+
+    tex.refresh();
+  }
+
   private px(ctx: CanvasRenderingContext2D, x: number, y: number, color: string | number, w = 1, h = 1): void {
     ctx.fillStyle = typeof color === 'number' ? `#${color.toString(16).padStart(6, '0')}` : color;
     ctx.fillRect(Math.floor(x), Math.floor(y), w, h);
@@ -131,6 +351,17 @@ export class PixelArtGenerator {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 64, 64);
     tex.refresh();
+
+    // Blue screen-edge vignette for the Pocket Watch (stretched over the camera view)
+    const vig = this.createCanvas('vignette_blue', 128, 128);
+    const vigGrad = vig.ctx.createRadialGradient(64, 64, 28, 64, 64, 91);
+    vigGrad.addColorStop(0, 'rgba(40,110,255,0)');
+    vigGrad.addColorStop(0.55, 'rgba(40,110,255,0.18)');
+    vigGrad.addColorStop(0.85, 'rgba(50,120,255,0.42)');
+    vigGrad.addColorStop(1, 'rgba(120,200,255,0.65)');
+    vig.ctx.fillStyle = vigGrad;
+    vig.ctx.fillRect(0, 0, 128, 128);
+    vig.tex.refresh();
 
     // 4x4 pixel star particle
     const pStar = this.createCanvas('particle_star', 5, 5);
@@ -880,27 +1111,15 @@ export class PixelArtGenerator {
     ], { o: '#100d24', W: '#6b4230', G: '#d4a347', D: '#1b1429', Y: '#ffe699' });
     chestOpen.tex.refresh();
 
-    // Healing Shrine (16x20)
-    const shrine = this.createCanvas('obj_shrine', 16, 20);
-    this.drawGrid(shrine.ctx, 0, 0, [
-      '......oooo......',
-      '.....oCCCCo.....',
-      '....oCCCCCCo....',
-      '....oCChCCCo....',
-      '.....oCCCCo.....',
-      '......oooo......',
-      '....oooooooo....',
-      '...oSSSSSSSSo...',
-      '...oSSPPPPSSo...',
-      '...oSPPPPPPSo...',
-      '...oSSPPPPSSo...',
-      '...oSSSSSSSSo...',
-      '..oooooooooooo..',
-      '.oSSSSSSSSSSSSo.',
-      '.oSSSSSSSSSSSSo.',
-      'oooooooooooooooo',
-    ], { o: '#100d24', C: '#ff75c3', h: '#ffffff', S: '#6a5d9e', P: '#9bf6ff' });
-    shrine.tex.refresh();
+    // Healing shrine + event altar: slightly 3D stone props, one variant per floor theme (see drawShrineAndAltar)
+    for (let i = 0; i < 7; i++) {
+      this.drawShrineAndAltar(i);
+    }
+
+    // Spawn healing platforms: crumbling stone slab per floor theme (see drawSpawnPlatform)
+    for (let i = 1; i <= 6; i++) {
+      this.drawSpawnPlatform(i);
+    }
 
     // Anvil (16x20)
     const anvil = this.createCanvas('obj_anvil', 16, 20);
@@ -924,9 +1143,8 @@ export class PixelArtGenerator {
     ], { o: '#100d24', L: '#e2e8f0', M: '#94a3b8', D: '#64748b', B: '#475569' });
     anvil.tex.refresh();
 
-    // Merchant Mimi (16x22)
-    const merch = this.createCanvas('obj_merchant', 16, 22);
-    this.drawGrid(merch.ctx, 0, 0, [
+    // Merchants (16x22): Mimi plus four recoloured variants, some with facial hair
+    const merchantBase = [
       '.....oooooo.....',
       '....oHHHHHHo....',
       '...oHHHHHHHHo...',
@@ -942,25 +1160,39 @@ export class PixelArtGenerator {
       '..oCCCCCCCCCCo..',
       '...oCCooooCCo...',
       '...ooo....ooo...',
-    ], { o: '#100d24', H: '#5b3a70', T: '#ffd275', S: '#ffe5d9', e: '#100d24', C: '#e0569c', G: '#ffd275' });
-    merch.tex.refresh();
-
-    // Event Altar / Lore Stone (16x20)
-    const altar = this.createCanvas('obj_altar', 16, 20);
-    this.drawGrid(altar.ctx, 0, 0, [
-      '.....oooooo.....',
-      '....oSSSSSSo....',
-      '...oSSRRRRSSo...',
-      '...oSRRRRRRSo...',
-      '...oSSRRRRSSo...',
-      '...oSSSSSSSSo...',
-      '...oSSRRRRSSo...',
-      '...oSSSSSSSSo...',
-      '..oooooooooooo..',
-      '.oSSSSSSSSSSSSo.',
-      'oooooooooooooooo',
-    ], { o: '#100d24', S: '#4a4375', R: '#80ffea' });
-    altar.tex.refresh();
+    ];
+    const withRows = (edits: Record<number, string>): string[] => merchantBase.map((row, i) => edits[i] ?? row);
+    const merchantVariants: Array<{ rows: string[]; palette: Record<string, string> }> = [
+      {
+        rows: merchantBase,
+        palette: { o: '#100d24', H: '#5b3a70', T: '#ffd275', S: '#ffe5d9', e: '#100d24', C: '#e0569c', G: '#ffd275' },
+      },
+      {
+        // Bram: blue shirt, full beard
+        rows: withRows({ 7: '..oSBBBBBBBBSo..', 8: '...oCBBBBBBCo...' }),
+        palette: { o: '#100d24', H: '#1e3a8a', T: '#ffd275', S: '#f1d0b0', e: '#100d24', C: '#3b82f6', G: '#ffd275', B: '#5b3a1e' },
+      },
+      {
+        // Odette: green shirt
+        rows: merchantBase,
+        palette: { o: '#100d24', H: '#14532d', T: '#fde68a', S: '#e0ac69', e: '#100d24', C: '#22c55e', G: '#fde68a' },
+      },
+      {
+        // Gus: orange shirt, moustache
+        rows: withRows({ 7: '..oSSMMSSMMSSo..' }),
+        palette: { o: '#100d24', H: '#7c2d12', T: '#fbbf24', S: '#f1c27d', e: '#100d24', C: '#f97316', G: '#fde68a', M: '#2b1a0e' },
+      },
+      {
+        // Pip: purple shirt, long white beard
+        rows: withRows({ 7: '..oSWWWWWWWWSo..', 8: '...oWWWWWWWWo...', 9: '..oCCWWWWWWCCo..' }),
+        palette: { o: '#100d24', H: '#4c1d95', T: '#fcd34d', S: '#8d5524', e: '#100d24', C: '#a855f7', G: '#fcd34d', W: '#e5e7eb' },
+      },
+    ];
+    merchantVariants.forEach((v, i) => {
+      const m = this.createCanvas(i === 0 ? 'obj_merchant' : `obj_merchant_${i}`, 16, 22);
+      this.drawGrid(m.ctx, 0, 0, v.rows, v.palette);
+      m.tex.refresh();
+    });
 
     // Exit Portal (24x24)
     const portal = this.createCanvas('obj_portal', 24, 24);
@@ -1080,6 +1312,110 @@ export class PixelArtGenerator {
       '....oooo....',
     ], { o: '#100d24', P: '#ff75c3', w: '#ffe5f4', S: '#f3e8ff' });
     mush.tex.refresh();
+
+    // Floor-themed replacements for the mushroom prop on floors 2-6 (12x14 each)
+    const decoArt: Array<{ rows: string[]; palette: Record<string, string> }> = [
+      {
+        // Floor 2: crystal cluster
+        rows: [
+          '.....oo.....',
+          '....oCCo.oo.',
+          '...oCwCCooCo',
+          '.o.oCCCCoCCo',
+          'oCooCCwCCCCo',
+          'oCCoCCCCCCDo',
+          'oCCCCCCCCDDo',
+          'oCCCCCCDDDo.',
+          '.oCCCDDDDoo.',
+          '..ooDDDDoo..',
+          '.oBBBBBBBBo.',
+          'oBBBBBBBBBBo',
+          '.oooooooooo.',
+        ],
+        palette: { o: '#0e1a33', C: '#6ef3ff', w: '#ffffff', D: '#2f8fc9', B: '#4a6fa5' },
+      },
+      {
+        // Floor 3: teal bracket fungus on a mossy stump
+        rows: [
+          '............',
+          '..oooooooo..',
+          '.oTTwTTTTTo.',
+          'oTTTTTTwTTTo',
+          'oSSSSSSSSSSo',
+          '.ooooSSooooo',
+          '....oSSo.oo.',
+          '....oSSooTTo',
+          '..oo.oSSoooo',
+          '.oMMMMSSMMo.',
+          'oMMMMMMMMMMo',
+          '.oooooooooo.',
+        ],
+        palette: { o: '#100d24', T: '#34d399', w: '#d1fae5', S: '#ecfdf5', M: '#3f6b4f' },
+      },
+      {
+        // Floor 4: corroded copper urn bubbling with acid
+        rows: [
+          '.....o.o....',
+          '....oAo.oo..',
+          '...oAwAoAAo.',
+          '.oooooooooo.',
+          '.oAAwAAAAAo.',
+          '.oCCPCCCCCo.',
+          'oCCCCCCPCCCo',
+          'oCCPCCCCCCCo',
+          'oCCCCCCCCPCo',
+          '.oCCCCCCCCo.',
+          '..oDDDDDDo..',
+          '..oooooooo..',
+        ],
+        palette: { o: '#0b1f1a', A: '#a6ff4d', w: '#f7ffd9', C: '#b45309', P: '#5eead4', D: '#78350f' },
+      },
+      {
+        // Floor 5: golden clockwork gear on a stand
+        rows: [
+          '.....oo.....',
+          '..oo.GG.oo..',
+          '.oGGoGGoGGo.',
+          '..oGGGGGGo..',
+          'ooGGwGGoGGoo',
+          'oGGGGooGGGGo',
+          'ooGGwGGoGGoo',
+          '..oGGGGGGo..',
+          '.oGGoGGoGGo.',
+          '..oo.GG.oo..',
+          '.....oo.....',
+          '..oSSSSSSo..',
+          '.oSSSSSSSSo.',
+          '.oooooooooo.',
+        ],
+        palette: { o: '#100d24', G: '#ffd275', w: '#fff3c4', S: '#82556b' },
+      },
+      {
+        // Floor 6: withered thorn rose with a magenta glow
+        rows: [
+          '....oooo....',
+          '...oMMMMo...',
+          '..oMmMMmMo..',
+          '..oMMhhMMo..',
+          '..oMmMMmMo..',
+          '...oMMMMo...',
+          '....oSSo..o.',
+          '.o..oSSo.oo.',
+          'oo.oSSSo....',
+          '.oooSSoo.o..',
+          '....oSSo.oo.',
+          '..oooSSooo..',
+          '.oSSSSSSSSo.',
+          '.oooooooooo.',
+        ],
+        palette: { o: '#0b0917', M: '#ff47b6', m: '#c026a0', h: '#ffd1ec', S: '#5b3a70' },
+      },
+    ];
+    decoArt.forEach((art, i) => {
+      const deco = this.createCanvas(`prop_deco_${i + 1}`, 12, 14);
+      this.drawGrid(deco.ctx, 0, 0, art.rows, art.palette);
+      deco.tex.refresh();
+    });
 
     // Torch / Crystal Lantern prop (10x14)
     const lantern = this.createCanvas('prop_lantern', 10, 14);
@@ -2055,6 +2391,21 @@ export class PixelArtGenerator {
           '..oooooooo......',
         ],
         pal: { o: '#100d24', G: '#ffd275', C: '#6ef3ff', Y: '#ffe066' },
+      },
+      item_pocket_watch: {
+        rows: [
+          '.....ooo........',
+          '.....oYo........',
+          '...ooooooo......',
+          '..oGGGGGGGo.....',
+          '.oGWWWhWWWGo....',
+          '.oGWWWhWWWGo....',
+          '.oGWhhhWWWGo....',
+          '.oGWWWWWWWGo....',
+          '..oGGGGGGGo.....',
+          '...ooooooo......',
+        ],
+        pal: { o: '#100d24', Y: '#ffe066', G: '#ffd275', W: '#fff7d6', h: '#6b4230' },
       },
       item_swap_orb: {
         rows: [

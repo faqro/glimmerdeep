@@ -14,7 +14,7 @@ export interface NetChatMessage {
   ts: number;
 }
 
-const APP_ID = 'glimmerdeep-roguelike-v2';
+const APP_ID = 'glimmerdeep-roguelike-v3';
 const SIGNALING_STORAGE_KEY = 'glimmerdeep_signaling';
 const PLAYER_UID_STORAGE_KEY = 'glimmerdeep_player_uid';
 const HEARTBEAT_INTERVAL_MS = 3000;

@@ -129,6 +129,7 @@ export type StatusEffectId =
   | 'vitality'
   | 'giant'
   | 'burning'
+  | 'acid_burning'
   | 'poisoned'
   | 'sluggish'
   | 'fragile'
@@ -278,6 +279,7 @@ export interface RoomData {
   enemies: EnemySpawnState[];
   loot: LootSpawnState[];
   shopStock?: ShopStockItem[];
+  merchantId?: number;
   healingUsed?: boolean;
   healingUsedBy?: string[];
   eventUsed?: boolean;

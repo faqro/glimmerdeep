@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { BIOMES } from '../data/biomes';
+import { getMerchantName, getMerchantTextureKey } from '../data/merchants';
 import { BOSSES, ENEMIES } from '../data/enemies';
 import { ARTIFACTS, CONSUMABLES, STATUS_EFFECTS } from '../data/items';
 import { getPetById, getSavedPetId, PetDef } from '../data/pets';
@@ -102,6 +103,7 @@ const ROOM_ENTRY_GRACE_MS = 500;
 const ENEMY_SPAWN_IN_MS = 500;
 // Slight orange tint on a player who is on fire.
 const BURNING_TINT = 0xffbe85;
+const ACID_BURNING_TINT = 0xc3f58a;
 // How long a spike stab holds the player in place (the spikes stay out longer than this).
 const SPIKE_PIN_MS = 250;
 // Floor 1-6 bosses each play their own, longer entrance (see updateBossSpawnIn / drawBossSpawnFx).
@@ -346,6 +348,7 @@ const SIMPLE_ITEM_FX = new Set([
   'lucky_backpack',
   'gravity_jar',
   'chrono_hourglass',
+  'pocket_watch',
   'decoy_plush',
 ]);
 
@@ -354,6 +357,7 @@ export class GameScene extends Phaser.Scene {
   private floorSeed = 123456;
   private floor!: GeneratedFloor;
   private currentRoom!: RoomData;
+  private pendingInitialSpawn = false;
 
   private playerSprite!: Phaser.Physics.Arcade.Sprite;
   private wardRing!: Phaser.GameObjects.Arc;
@@ -538,6 +542,11 @@ export class GameScene extends Phaser.Scene {
 
   private ui!: UIScene;
   private attackCooldownMs = 0;
+  private bufferedMouseAttackMs = 0;
+  // Pocket Watch: while above 0, enemies, bosses and all projectiles run at quarter speed
+  private timeWarpMs = 0;
+  private timeWarpVignette?: Phaser.GameObjects.Image;
+  private timeWarpGfx?: Phaser.GameObjects.Graphics;
   private invulnMs = 0;
   // Half a second of damage immunity (including spikes and lava) every time a room is entered.
   private roomEntryGraceMs = 0;
@@ -760,7 +769,7 @@ export class GameScene extends Phaser.Scene {
         ...data.carryPlayer,
         gx: this.levelIndex === 6 ? 0 : 0,
         gy: this.levelIndex === 6 ? 1 : 2,
-        x: this.levelIndex === 6 ? 36 : 88,
+        x: this.levelIndex === 6 ? 64 : 88,
         y: this.levelIndex === 6 ? 72 : 88,
         inExitReady: false,
       };
@@ -803,7 +812,7 @@ export class GameScene extends Phaser.Scene {
       : this.isTestRoom
         ? 168
         : this.levelIndex === 6
-          ? 36
+          ? 64
           : 88;
     const spawnY = data.restoreReconnect
       ? this.playerState.y
@@ -875,6 +884,10 @@ export class GameScene extends Phaser.Scene {
 
     this.localPlayers = [];
     this.activeLocalActor = null;
+    this.timeWarpMs = 0;
+    this.tweens.timeScale = 1;
+    this.timeWarpVignette = undefined;
+    this.timeWarpGfx = undefined;
 
     if (localCoopSession.active && localCoopSession.players.length > 0) {
       const tagColors = [0x66ffd9, 0xffe066, 0xf49ac1, 0x6ef3ff];
@@ -885,7 +898,7 @@ export class GameScene extends Phaser.Scene {
               ...carried,
               gx: carried.downed ? -1 : 0,
               gy: carried.downed ? -1 : this.levelIndex === 6 ? 1 : 2,
-              x: carried.downed ? carried.x : this.levelIndex === 6 ? 36 : 88,
+              x: carried.downed ? carried.x : this.levelIndex === 6 ? 64 : 88,
               y: carried.downed ? carried.y : this.levelIndex === 6 ? 72 : 88,
               inExitReady: false,
             }
@@ -1041,6 +1054,7 @@ export class GameScene extends Phaser.Scene {
       () => this.cycleSpectateTarget(1)
     );
 
+    this.pendingInitialSpawn = !data.restoreReconnect;
     this.loadRoom(spawnGx, spawnGy, spawnX, spawnY);
 
     if (data.carrySkeletons && data.carrySkeletons.length > 0 && !data.resetRun) {
@@ -1268,6 +1282,9 @@ export class GameScene extends Phaser.Scene {
       runForKeyboardPlayer(() => {
         if (pointer.rightButtonDown()) {
           this.handleSecondaryAction();
+        } else if (this.attackCooldownMs > 0 || this.dodgeMs > 0) {
+          // Only a click made just before the weapon is ready is remembered (short input buffer, no hold-to-fire)
+          if (this.attackCooldownMs <= 120 && this.dodgeMs <= 120) this.bufferedMouseAttackMs = 200;
         } else {
           this.handlePrimaryAttack();
         }
@@ -2147,7 +2164,21 @@ export class GameScene extends Phaser.Scene {
       }));
   }
 
+  // Offsets for the first room of a floor: 1 player centred, 2 above/below, 3rd left, 4th right
+  private getInitialSpawnOffset(slot: number, count: number): { dx: number; dy: number } {
+    if (count <= 1) return { dx: 0, dy: 0 };
+    const offsets = [
+      { dx: 0, dy: -10 },
+      { dx: 0, dy: 10 },
+      { dx: -10, dy: 0 },
+      { dx: 10, dy: 0 },
+    ];
+    return offsets[Math.min(Math.max(slot, 0), offsets.length - 1)];
+  }
+
   private loadRoom(gx: number, gy: number, spawnX: number, spawnY: number, isSpectating = false): void {
+    const isInitialSpawn = this.pendingInitialSpawn;
+    this.pendingInitialSpawn = false;
     if (this.currentRoom?.isTestRoom) {
       this.despawnAllTestEnemies();
     }
@@ -2326,7 +2357,11 @@ export class GameScene extends Phaser.Scene {
             .setVisible(inThisRoom && !settingsSystem.current.hideUsernames);
           return;
         }
-        const off = this.localPlayers.length > 1 ? spread[idx % spread.length] : { dx: 0, dy: 0 };
+        const off = isInitialSpawn
+          ? this.getInitialSpawnOffset(idx, this.localPlayers.length)
+          : this.localPlayers.length > 1
+            ? spread[idx % spread.length]
+            : { dx: 0, dy: 0 };
         const px = Phaser.Math.Clamp(spawnX + off.dx, 22, Math.max(22, this.roomWidthPx - 22));
         const py = Phaser.Math.Clamp(spawnY + off.dy, 22, Math.max(22, this.roomHeightPx - 22));
         lp.state.gx = gx;
@@ -2362,13 +2397,26 @@ export class GameScene extends Phaser.Scene {
           .setVisible(true);
       }
     } else if (!isSpectating) {
+      let playerX = spawnX;
+      let playerY = spawnY;
+      if (isInitialSpawn && net.mode !== 'solo') {
+        const ordered = Array.from(net.players.values()).sort((a, b) => {
+          const ta = a.joinedAt ?? Number.MAX_SAFE_INTEGER;
+          const tb = b.joinedAt ?? Number.MAX_SAFE_INTEGER;
+          return ta !== tb ? ta - tb : a.peerId.localeCompare(b.peerId);
+        });
+        const slot = Math.max(0, ordered.findIndex((p) => p.peerId === net.localPeerId));
+        const off = this.getInitialSpawnOffset(slot, ordered.length);
+        playerX = spawnX + off.dx;
+        playerY = spawnY + off.dy;
+      }
       this.playerState.gx = gx;
       this.playerState.gy = gy;
-      this.playerState.x = spawnX;
-      this.playerState.y = spawnY;
+      this.playerState.x = playerX;
+      this.playerState.y = playerY;
       this.playerState.vx = 0;
       this.playerState.vy = 0;
-      this.playerSprite.setPosition(spawnX, spawnY).setVisible(true);
+      this.playerSprite.setPosition(playerX, playerY).setVisible(true);
       if (net.mode !== 'solo') {
         net.broadcastPlayerState(this.playerState);
       }
@@ -2537,9 +2585,24 @@ export class GameScene extends Phaser.Scene {
               wGfx.fillRect(bx + 3, by + 11, 2, 2);
               wGfx.fillRect(bx + 11, by + 11, 2, 2);
             } else if (isSecretHint) {
-              wGfx.fillStyle(biome.accent, 0.7);
-              wGfx.fillRect(tx * 16 + 6, ty * 16 + 4, 2, 8);
-              wGfx.fillRect(tx * 16 + 8, ty * 16 + 6, 3, 2);
+              // Jagged crack with a branch, in the spirit of the platform cracks
+              const bx = tx * 16;
+              const by = ty * 16;
+              const crackPts: Array<[number, number]> = [
+                [8, 0], [8, 1], [8, 2], [7, 3], [8, 3], [7, 4], [8, 4], [8, 5], [9, 5], [8, 6], [9, 6], [9, 7], [10, 7], [9, 8],
+                [8, 9], [9, 9], [7, 10], [8, 10], [7, 11], [6, 12], [7, 12], [6, 13], [5, 14], [5, 15],
+                [6, 4], [5, 5], [4, 5], [3, 6], [2, 6], [1, 7], [0, 7],
+                [11, 8], [12, 8], [13, 9], [14, 10], [15, 10],
+                [6, 10], [5, 11], [4, 11], [3, 12], [2, 13], [1, 13],
+                [10, 5], [11, 4], [12, 4], [13, 3], [14, 3],
+              ];
+              const rubblePts: Array<[number, number]> = [[6, 2], [10, 12], [12, 6], [3, 9], [11, 11], [5, 3]];
+              wGfx.fillStyle(0xe5e7eb, 0.45);
+              for (const [px, py] of rubblePts) wGfx.fillRect(bx + px, by + py, 1, 1);
+              wGfx.fillStyle(biome.accent, 0.6);
+              for (const [px, py] of crackPts) wGfx.fillRect(bx + Math.min(15, px + 1), by + py, 1, 1);
+              wGfx.fillStyle(0x0b0917, 0.9);
+              for (const [px, py] of crackPts) wGfx.fillRect(bx + px, by + py, 1, 1);
             }
 
             const wall = this.add.rectangle(tx * 16 + 8, ty * 16 + 8, 16, 16, 0x000000, 0);
@@ -2836,7 +2899,8 @@ export class GameScene extends Phaser.Scene {
       if (room.hallwayDoors || room.isTestRoom || room.isTutorialRoom) continue;
       const px = pr.tx * 16 + 8;
       const py = pr.ty * 16 + 8;
-      const tex = pr.kind === 'mushroom' ? 'prop_mushroom' : 'prop_lantern';
+      const decoFloor = this.levelIndex >= 1 && this.levelIndex <= 5;
+      const tex = pr.kind === 'mushroom' ? (decoFloor ? `prop_deco_${this.levelIndex}` : 'prop_mushroom') : 'prop_lantern';
       const sp = this.add.image(px, py, tex).setDepth(4);
       const glow = this.add
         .image(px, py, 'glow_soft')
@@ -2987,19 +3051,36 @@ export class GameScene extends Phaser.Scene {
     if (room.type === 'merchant') {
       const mx = room.isTutorialRoom ? 64 : 88;
       const my = room.isTutorialRoom ? 76 : 76;
-      this.specialObjs.merchant = this.add.image(mx, my, 'obj_merchant').setDepth(6);
+      this.specialObjs.merchant = this.add.image(mx, my, getMerchantTextureKey(room.merchantId)).setDepth(6);
       this.roomGroup.add(this.specialObjs.merchant);
       if (room.isTutorialRoom && room.tutorialStep === 2) {
-        this.specialObjs.shrine = this.add.image(116, 108, 'obj_shrine').setDepth(6);
+        this.specialObjs.shrine = this.add.image(116, 108, `obj_shrine_${Math.min(this.levelIndex, 6)}`).setDepth(6);
         if (room.healingUsed) this.specialObjs.shrine.setAlpha(0.45);
         this.roomGroup.add(this.specialObjs.shrine);
       }
     } else if (room.type === 'healing') {
-      this.specialObjs.shrine = this.add.image(88, 84, 'obj_shrine').setDepth(6);
+      this.specialObjs.shrine = this.add.image(88, 84, `obj_shrine_${Math.min(this.levelIndex, 6)}`).setDepth(6);
+      if (room.healingUsed) this.specialObjs.shrine.setAlpha(0.45);
+      this.roomGroup.add(this.specialObjs.shrine);
+    } else if (
+      room.type === 'start' &&
+      !room.isTestRoom &&
+      !room.isTutorialRoom &&
+      ((this.levelIndex >= 1 && this.levelIndex <= 5) || (this.levelIndex === 6 && Boolean(room.hallwayDoors)))
+    ) {
+      // Floors 2-6: centre of the spawn room. Floor 7: the left end of the hallway, where the player spawns.
+      const sx = this.levelIndex === 6 ? 64 : 88;
+      const sy = this.levelIndex === 6 ? 72 : 88;
+      const platform = this.add
+        .image(sx, sy, `obj_platform_${this.levelIndex}`)
+        .setOrigin(0.5, 11 / 38)
+        .setDepth(1);
+      this.roomGroup.add(platform);
+      this.specialObjs.shrine = this.add.image(sx, sy - 4, `obj_shrine_${Math.min(this.levelIndex, 6)}`).setDepth(6);
       if (room.healingUsed) this.specialObjs.shrine.setAlpha(0.45);
       this.roomGroup.add(this.specialObjs.shrine);
     } else if (room.type === 'event') {
-      this.specialObjs.altar = this.add.image(88, 84, 'obj_altar').setDepth(6);
+      this.specialObjs.altar = this.add.image(88, 84, `obj_altar_${Math.min(this.levelIndex, 6)}`).setDepth(6);
       if (room.eventUsed) this.specialObjs.altar.setAlpha(0.45);
       this.roomGroup.add(this.specialObjs.altar);
     } else if (room.type === 'anvil') {
@@ -4266,12 +4347,7 @@ export class GameScene extends Phaser.Scene {
           : this.playerState.aimAngle
         : (this.activeLocalActor ? this.activeLocalActor.inputType === 'gamepad' : inputSystem.controlType === 'gamepad')
           ? this.playerState.aimAngle
-          : Phaser.Math.Angle.Between(
-              this.playerSprite.x,
-              this.playerSprite.y,
-              this.input.activePointer.worldX,
-              this.input.activePointer.worldY
-            );
+          : this.getAimAngle();
     this.playerState.aimAngle = angle;
 
     if (item && item.category === 'consumable') {
@@ -4439,6 +4515,11 @@ export class GameScene extends Phaser.Scene {
         for (const e of this.activeEnemies) {
           if (e.sprite.active) burst(e.sprite.x, e.sprite.y, 0x6ef3ff, 6);
         }
+        return true;
+      case 'pocket_watch':
+        SoundSystem.playUnlock();
+        burst(x, y, 0xffd275, 12);
+        this.timeWarpMs = 5000;
         return true;
       case 'blink_scroll':
         SoundSystem.playPickup();
@@ -5259,6 +5340,11 @@ export class GameScene extends Phaser.Scene {
       StatusEffectManager.addEffect(this.playerState.statusEffects, 'moonblessed', 5000);
       SoundSystem.playUnlock();
       this.ui.showToast('Time Frozen for 5s!', '#6ef3ff');
+    } else if (item.id === 'pocket_watch') {
+      this.timeWarpMs = 5000;
+      SoundSystem.playUnlock();
+      this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0xffd275, 12);
+      this.ui.showToast('Time slows for 5s!', '#ffd275');
     } else if (item.id === 'swap_orb') {
       let nearest: ActiveEnemy | null = null;
       let minD = Infinity;
@@ -7070,9 +7156,9 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 7. Wandering Eye secret wall break when standing near a cracked wall
-    const eyeSlot = hasArtifact(this.playerState.inventory, 'wandering_eye');
-    if (eyeSlot !== -1 && this.isNearClosedSecretWall(px, py)) {
+    // 7. Wandering Eye secret wall break when standing near a cracked wall (only while it is the held item)
+    const eyeSlot = this.playerState.activeSlot;
+    if (this.playerState.inventory[eyeSlot]?.id === 'wandering_eye' && this.isNearClosedSecretWall(px, py)) {
       this.useWanderingEyeWallBreak(eyeSlot);
       return;
     }
@@ -7088,6 +7174,7 @@ export class GameScene extends Phaser.Scene {
     const buyerActor = buyerOverride !== undefined ? buyerOverride : this.activeLocalActor;
     const stock = this.currentRoom.shopStock!;
     const buyerShards = buyerActor ? buyerActor.state.shards : this.playerState.shards;
+    this.ui.shopMerchantName = getMerchantName(this.currentRoom.merchantId);
     this.ui.openShop(stock, buyerShards, (idx) => {
       const executePurchase = () => {
         const entry = stock[idx];
@@ -7945,9 +8032,9 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private spawnFireParticles(x: number, y: number, count = 2): void {
+  private spawnFireParticles(x: number, y: number, count = 2, acid = false): void {
     const actualCount = settingsSystem.current.particles === 'reduced' ? Math.max(1, Math.floor(count / 2)) : count;
-    const fireColors = [0xff4500, 0xff6b35, 0xff9f1c, 0xffe066];
+    const fireColors = acid ? [0x65a30d, 0x84cc16, 0xa6ff4d, 0xd9f99d] : [0xff4500, 0xff6b35, 0xff9f1c, 0xffe066];
     for (let i = 0; i < actualCount; i++) {
       const sx = x + Phaser.Math.FloatBetween(-5, 5);
       const sy = y + Phaser.Math.FloatBetween(-4, 4);
@@ -8168,9 +8255,13 @@ export class GameScene extends Phaser.Scene {
     this.updatePrismBeams(delta);
     this.updateSummonedSkeletons(time, delta);
     this.updatePets(time, delta);
+    this.timeWarpMs = Math.max(0, this.timeWarpMs - delta);
+    // Tween-driven visuals (particles, rain, ambient effects) slow down with the world
+    this.tweens.timeScale = this.timeWarpMs > 0 ? 0.25 : 1;
+    this.updateTimeWarpVignette(delta);
     this.updateEnemies(time, delta);
     this.updateProjectiles(delta);
-    this.updateSlimeSplatters(delta);
+    this.updateSlimeSplatters(delta * (this.timeWarpMs > 0 ? 0.25 : 1));
     this.updateCometTrail(delta);
     this.updateHazardsAndLoot(delta);
     this.updateWanderingEyeTrail();
@@ -8178,11 +8269,64 @@ export class GameScene extends Phaser.Scene {
     this.updatePuzzlePlates();
     this.updatePuzzleBlocks();
     this.checkDoorTransitions();
-    this.updateFireflies(delta);
-    this.updateFloorWeather(delta);
+    this.updateFireflies(delta * (this.timeWarpMs > 0 ? 0.25 : 1));
+    this.updateFloorWeather(delta * (this.timeWarpMs > 0 ? 0.25 : 1));
     this.updateCapes(delta);
     this.syncMultiplayer(delta);
     this.pushUIUpdate();
+  }
+
+  // Blue screen-edge vignette while the Pocket Watch is active, with a slowly turning clock-face ring and sweeping hand.
+  // It lives in the game scene, so the UI scene draws over it.
+  private updateTimeWarpVignette(delta: number): void {
+    const active = this.timeWarpMs > 0;
+    if (!this.timeWarpVignette) {
+      if (!active) return;
+      this.timeWarpVignette = this.add.image(0, 0, 'vignette_blue').setDepth(900).setAlpha(0);
+      this.timeWarpGfx = this.add.graphics().setDepth(901);
+    }
+    const img = this.timeWarpVignette;
+    const gfx = this.timeWarpGfx;
+    const target = active ? 1 : 0;
+    const fade = 1 - Math.exp(-delta * (active ? 0.012 : 0.006));
+    img.setAlpha(img.alpha + (target - img.alpha) * fade);
+    if (!active && img.alpha < 0.01) {
+      img.destroy();
+      gfx?.destroy();
+      this.timeWarpVignette = undefined;
+      this.timeWarpGfx = undefined;
+      return;
+    }
+    const view = this.cameras.main.worldView;
+    img.setPosition(view.centerX, view.centerY).setDisplaySize(view.width + 2, view.height + 2);
+
+    if (!gfx) return;
+    const a = img.alpha;
+    const cx = view.centerX;
+    const cy = view.centerY;
+    const R = Math.min(view.width, view.height) * 0.5 - 3;
+    const t = this.time.now / 1000;
+    gfx.clear();
+    gfx.lineStyle(1, 0x9bd0ff, 0.4 * a);
+    gfx.strokeCircle(cx, cy, R);
+    gfx.lineStyle(1, 0x6ea8ff, 0.22 * a);
+    gfx.strokeCircle(cx, cy, R - 6);
+    // Counter-clockwise tick ring: long marks on the hours, short ones on the minutes
+    const spin = -t * 0.12;
+    for (let i = 0; i < 60; i++) {
+      const ang = spin + (i / 60) * Math.PI * 2;
+      const hour = i % 5 === 0;
+      const inner = R - (hour ? 9 : 4);
+      gfx.lineStyle(hour ? 1.5 : 1, hour ? 0xd6ecff : 0x7fb4ff, (hour ? 0.6 : 0.3) * a);
+      gfx.lineBetween(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner, cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
+    }
+    // Sweeping hand (one turn per 3s) with a fading wake
+    const hand = t * ((Math.PI * 2) / 3);
+    for (let k = 0; k < 8; k++) {
+      const ang = hand - k * 0.05;
+      gfx.lineStyle(k === 0 ? 2 : 1.2, 0x9bd0ff, (k === 0 ? 0.65 : 0.28 - k * 0.03) * a);
+      gfx.lineBetween(cx + Math.cos(ang) * (R - 22), cy + Math.sin(ang) * (R - 22), cx + Math.cos(ang) * (R - 2), cy + Math.sin(ang) * (R - 2));
+    }
   }
 
   private updateCapes(delta: number): void {
@@ -8212,6 +8356,19 @@ export class GameScene extends Phaser.Scene {
     const hpBeforeTick = this.playerState.hp;
     const wasDownedBeforeTick = this.playerState.downed;
     this.attackCooldownMs = Math.max(0, this.attackCooldownMs - delta);
+    if (this.bufferedMouseAttackMs > 0 && (!this.activeLocalActor || this.activeLocalActor.inputType === 'keyboard')) {
+      this.bufferedMouseAttackMs -= delta;
+      if (
+        this.bufferedMouseAttackMs > 0 &&
+        this.attackCooldownMs <= 0 &&
+        this.dodgeMs <= 0 &&
+        !this.playerState.downed &&
+        !this.ui.isOverlayOpen()
+      ) {
+        this.bufferedMouseAttackMs = 0;
+        this.handlePrimaryAttack();
+      }
+    }
     this.invulnMs = Math.max(0, this.invulnMs - delta);
     this.respawnAnimMs = Math.max(0, this.respawnAnimMs - delta);
 
@@ -8267,11 +8424,12 @@ export class GameScene extends Phaser.Scene {
         this.cameras.main.shake(70, 0.005);
       }
     }
-    if (StatusEffectManager.has(this.playerState.statusEffects, 'burning')) {
+    const playerAcidBurn = StatusEffectManager.has(this.playerState.statusEffects, 'acid_burning');
+    if (StatusEffectManager.has(this.playerState.statusEffects, 'burning') || playerAcidBurn) {
       this.burnFxMs += delta;
       if (this.burnFxMs >= 85) {
         this.burnFxMs = 0;
-        this.spawnFireParticles(this.playerSprite.x, this.playerSprite.y, 2);
+        this.spawnFireParticles(this.playerSprite.x, this.playerSprite.y, 2, playerAcidBurn);
       }
     } else {
       this.burnFxMs = 0;
@@ -8280,8 +8438,8 @@ export class GameScene extends Phaser.Scene {
     this.statusTickMs += delta;
     if (this.statusTickMs >= 1000) {
       this.statusTickMs = 0;
-      if (StatusEffectManager.has(this.playerState.statusEffects, 'burning')) {
-        this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0xff6b35, 3);
+      if (StatusEffectManager.has(this.playerState.statusEffects, 'burning') || playerAcidBurn) {
+        this.spawnParticles(this.playerSprite.x, this.playerSprite.y, playerAcidBurn ? 0x9ef01a : 0xff6b35, 3);
         this.damagePlayer(1, true);
       }
       if (StatusEffectManager.has(this.playerState.statusEffects, 'poisoned')) {
@@ -8324,10 +8482,12 @@ export class GameScene extends Phaser.Scene {
     if (this.playerHitFlashMs <= 0 && this.playerSprite.active) {
       const isWindSlowed = !this.playerState.downed && this.playerWindSlowMs > 0;
       const isSlimeSlowed = !this.playerState.downed && StatusEffectManager.has(this.playerState.statusEffects, 'sluggish');
-      const isBurning = !this.playerState.downed && StatusEffectManager.has(this.playerState.statusEffects, 'burning');
+      const isAcidBurning = !this.playerState.downed && StatusEffectManager.has(this.playerState.statusEffects, 'acid_burning');
+      const isBurning = isAcidBurning || (!this.playerState.downed && StatusEffectManager.has(this.playerState.statusEffects, 'burning'));
       if (isBurning) {
-        if (this.playerSprite.tintTopLeft !== BURNING_TINT || this.playerSprite.tintMode !== Phaser.TintModes.MULTIPLY) {
-          this.playerSprite.setTint(BURNING_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
+        const burnTint = isAcidBurning ? ACID_BURNING_TINT : BURNING_TINT;
+        if (this.playerSprite.tintTopLeft !== burnTint || this.playerSprite.tintMode !== Phaser.TintModes.MULTIPLY) {
+          this.playerSprite.setTint(burnTint).setTintMode(Phaser.TintModes.MULTIPLY);
         }
         this.playerSlowTinted = false;
         this.playerWindSlowTinted = false;
@@ -8728,16 +8888,16 @@ export class GameScene extends Phaser.Scene {
     const isScythe = textureKey === 'fx_vine_scythe';
     const isGreatsword = textureKey === 'item_astral_greatsword';
     const scale = isGreatsword ? 2.2 : isScythe ? 1.58 : 1.15;
-    const radialOffset = isGreatsword ? 12 : isScythe ? 9 : 6;
-    const trailInnerR = isGreatsword ? 42 : isScythe ? 30 : 20;
-    const trailOuterR = isGreatsword ? 46 : isScythe ? 33 : 22;
+    const radialOffset = isGreatsword ? 12 : isScythe ? 12 : 6;
+    const trailInnerR = isGreatsword ? 42 : isScythe ? 34 : 20;
+    const trailOuterR = isGreatsword ? 46 : isScythe ? 37 : 22;
     const rotOffset = isScythe ? Math.PI / 2 : Math.PI / 4;
     const swipeDuration = isGreatsword ? 145 : 105;
     const startA = angle - Math.PI / 8;
     const endA = angle + Math.PI / 8; // 45-degree clockwise arc
     const katana = this.add
       .image(originX, originY, textureKey)
-      .setOrigin(isScythe ? 0.38 : 0.25, isScythe ? 0.92 : 0.75)
+      .setOrigin(isScythe ? 6.5 / 16 : 0.25, isScythe ? 15 / 16 : 0.75)
       .setScale(scale)
       .setRotation(startA + rotOffset)
       .setDepth(12);
@@ -10443,6 +10603,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateEnemies(time: number, delta: number): void {
+    if (this.timeWarpMs > 0) delta *= 0.25;
     const hasBuzzingEnemy = this.activeEnemies.some(
       (e) =>
         e.sprite.active &&
@@ -10616,7 +10777,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
 
-      let slowFactor = e.slowedMs > 0 ? 0.5 : 1;
+      let slowFactor = (e.slowedMs > 0 ? 0.5 : 1) * (this.timeWarpMs > 0 ? 0.25 : 1);
       if (e.windSlowMs && e.windSlowMs > 0) {
         e.windSlowMs -= delta;
         if (e.windSlowMs <= 0) {
@@ -12454,6 +12615,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateProjectiles(delta: number): void {
+    const warp = this.timeWarpMs > 0 ? 0.25 : 1;
+    delta *= warp;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       if (!p.fromPlayer && (p.frozenMs ?? 0) > 0 && p.sprite.active) {
@@ -12778,7 +12941,7 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (!p.netSynced) {
-        p.sprite.setVelocity(p.vx, p.vy);
+        p.sprite.setVelocity(p.vx * warp, p.vy * warp);
       }
 
       if (hitSolid) {
@@ -13317,13 +13480,14 @@ export class GameScene extends Phaser.Scene {
         for (const lp of this.localPlayers) {
           if (lp.state.downed || this.roomEntryGraceMs > 0 || this.isGrappleFlying(lp.sprite)) continue;
           if (Phaser.Math.Distance.Between(lp.sprite.x, lp.sprite.y, h.x, h.y) < h.radius) {
-            const existingBurn = lp.state.statusEffects.find((e) => e.id === 'burning');
+            const burnId = this.isAcidLavaFloor() ? 'acid_burning' : 'burning';
+            const existingBurn = lp.state.statusEffects.find((e) => e.id === burnId);
             if (StatusEffectManager.has(lp.state.statusEffects, 'giant')) {
               // Giants neither ignite nor refresh an existing burn
             } else if (existingBurn) {
               existingBurn.remainingMs = 3000;
             } else {
-              StatusEffectManager.addEffect(lp.state.statusEffects, 'burning', 3000);
+              StatusEffectManager.addEffect(lp.state.statusEffects, burnId, 3000);
             }
             if (shouldDmg) {
               anyHit = true;
@@ -13338,13 +13502,14 @@ export class GameScene extends Phaser.Scene {
         Phaser.Math.Distance.Between(px, py, h.x, h.y) < h.radius
       ) {
         // Reset burning to 3 seconds every time player touches lava/hazard
-        const existingBurn = this.playerState.statusEffects.find((e) => e.id === 'burning');
+        const burnId = this.isAcidLavaFloor() ? 'acid_burning' : 'burning';
+        const existingBurn = this.playerState.statusEffects.find((e) => e.id === burnId);
         if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) {
           // Giants neither ignite nor refresh an existing burn
         } else if (existingBurn) {
           existingBurn.remainingMs = 3000;
         } else {
-          StatusEffectManager.addEffect(this.playerState.statusEffects, 'burning', 3000);
+          StatusEffectManager.addEffect(this.playerState.statusEffects, burnId, 3000);
         }
         if (shouldDmg) {
           anyHit = true;
@@ -14593,23 +14758,27 @@ export class GameScene extends Phaser.Scene {
           vis.sprite.setTint(0x55ff88).setTintMode(Phaser.TintModes.MULTIPLY);
         } else if (!st.downed && st.statusEffects.some((e) => e.id === 'burning' && e.remainingMs > 0)) {
           vis.sprite.setTint(BURNING_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
+        } else if (!st.downed && st.statusEffects.some((e) => e.id === 'acid_burning' && e.remainingMs > 0)) {
+          vis.sprite.setTint(ACID_BURNING_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
         } else if (vis.sprite.isTinted) {
           vis.sprite.clearTint();
         }
 
         // Burning allies shed fire; standing next to one spreads it (unless either of you is down)
-        const remoteBurn = !st.downed ? st.statusEffects.find((e) => e.id === 'burning' && e.remainingMs > 0) : undefined;
+        const remoteBurn = !st.downed
+          ? st.statusEffects.find((e) => (e.id === 'burning' || e.id === 'acid_burning') && e.remainingMs > 0)
+          : undefined;
         if (remoteBurn) {
           if (Math.random() < delta / 85) {
-            this.spawnFireParticles(vis.sprite.x, vis.sprite.y, 2);
+            this.spawnFireParticles(vis.sprite.x, vis.sprite.y, 2, remoteBurn.id === 'acid_burning');
           }
           if (
             !this.playerState.downed &&
             Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, st.x, st.y) < 14
           ) {
-            const localBurn = this.playerState.statusEffects.find((e) => e.id === 'burning');
+            const localBurn = this.playerState.statusEffects.find((e) => e.id === 'burning' || e.id === 'acid_burning');
             if (!localBurn) {
-              StatusEffectManager.addEffect(this.playerState.statusEffects, 'burning', remoteBurn.remainingMs);
+              StatusEffectManager.addEffect(this.playerState.statusEffects, remoteBurn.id, remoteBurn.remainingMs);
             }
           }
         }
@@ -14805,7 +14974,7 @@ export class GameScene extends Phaser.Scene {
   ): string {
     const resolvedActorId = actorId ?? this.playerState.id;
     if (this.specialObjs.merchant && Phaser.Math.Distance.Between(px, py, this.specialObjs.merchant.x, this.specialObjs.merchant.y) < 34) {
-      return '[E] Talk to Mimi';
+      return `[E] Talk to ${getMerchantName(this.currentRoom.merchantId)}`;
     }
     if (this.specialObjs.shrine && Phaser.Math.Distance.Between(px, py, this.specialObjs.shrine.x, this.specialObjs.shrine.y) < 32) {
       if (!this.hasActorUsedHealing(this.currentRoom, resolvedActorId)) {
@@ -14877,10 +15046,8 @@ export class GameScene extends Phaser.Scene {
     ) {
       return '[E] Activate Rune';
     }
-    if (
-      hasArtifact(inventory, 'wandering_eye') !== -1 &&
-      this.isNearClosedSecretWall(px, py)
-    ) {
+    const heldSlot = (this.localPlayers.find((lp) => lp.state.id === resolvedActorId)?.state ?? this.playerState).activeSlot;
+    if (inventory[heldSlot]?.id === 'wandering_eye' && this.isNearClosedSecretWall(px, py)) {
       return '[E] Open Secret Wall (Eye)';
     }
     for (const l of this.lootObjs) {

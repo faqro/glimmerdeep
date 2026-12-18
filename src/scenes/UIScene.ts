@@ -887,6 +887,8 @@ export class UIScene extends Phaser.Scene {
     return this.game.loop.frame <= this.shopClosedFrame + 1;
   }
 
+  shopMerchantName = 'Mimi';
+
   openShop(stock: ShopStockItem[], shards: number, onBuy: (idx: number) => void): void {
     this.overlayOpenedFrame = this.game.loop.frame;
     this.onBuyCallback = onBuy;
@@ -895,7 +897,7 @@ export class UIScene extends Phaser.Scene {
     const kos = isKaiOsBuild();
     const dim = this.add.rectangle(180, 135, kos || usesTouchShell() || this.scale.width > 360 ? 720 : 360, kos || usesTouchShell() || this.scale.width > 360 ? 720 : 270, 0x0b0917, 0.78);
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(kos ? 230 : 344, kos ? 246 : 218);
-    const title = addPixelText(this, 180, kos ? 26 : 38, "MIMI'S MAGICAL WARES", 8, 0xffd275, 0.5, 0.5);
+    const title = addPixelText(this, 180, kos ? 26 : 38, `${this.shopMerchantName.toUpperCase()}'S MAGICAL WARES`, 8, 0xffd275, 0.5, 0.5);
     const shopHint = kos
       ? `Shards: ${shards} (D-Pad Move, OK Buy, R-Soft Close)`
       : inputSystem.controlType === 'gamepad'
@@ -1413,7 +1415,7 @@ export class UIScene extends Phaser.Scene {
           else if (r.type === 'treasure' || r.type === 'secret') color = 0xffd275;
           else if (r.type === 'anvil') color = 0x9ca3af;
           if (r.gx === cur.gx && r.gy === cur.gy) color = 0xffffff;
-          minimap.push({ x, y, color });
+          for (let k = 0; k < this.mapCellSpan(r); k++) minimap.push({ x: x + k, y, color });
         }
       }
     }
@@ -1703,7 +1705,7 @@ export class UIScene extends Phaser.Scene {
         if (r.gx === current.gx && r.gy === current.gy) color = 0xffffff;
 
         this.minimapGfx.fillStyle(color, 1);
-        this.minimapGfx.fillRect(ox + x * step, oy + y * step, size, size);
+        this.minimapGfx.fillRect(ox + x * step, oy + y * step, size + (this.mapCellSpan(r) - 1) * step, size);
       }
     }
   }
@@ -1746,11 +1748,26 @@ export class UIScene extends Phaser.Scene {
         if (r.gx === payload.currentRoom.gx && r.gy === payload.currentRoom.gy) color = 0xffe066;
 
         this.mapGfx.fillStyle(0x100d24, 1);
-        this.mapGfx.fillRect(rx, ry, 14, 14);
+        const span = this.mapCellSpan(r);
+        const wBar = 14 + (span - 1) * step;
+        this.mapGfx.fillRect(rx, ry, wBar, 14);
         this.mapGfx.fillStyle(color, 1);
-        this.mapGfx.fillRect(rx + 1, ry + 1, 12, 12);
+        this.mapGfx.fillRect(rx + 1, ry + 1, wBar - 2, 12);
+        if (span > 1) {
+          // Corridor: link down to the bottom chambers and across to the boss room
+          this.mapGfx.fillStyle(0x5d4e9e, 1);
+          for (let cx = 1; cx < span; cx++) {
+            if (payload.rooms[y + 1]?.[x + cx]) this.mapGfx.fillRect(rx + cx * step + 6, ry + 14, 2, 6);
+          }
+          if (payload.rooms[y]?.[x + span]) this.mapGfx.fillRect(rx + wBar, ry + 6, 6, 2);
+        }
       }
     }
+  }
+
+  // Floor 7's hallway (grid cell 0,1) is a 37-tile corridor that the chamber rooms above/below hang off, so the map draws it five cells wide
+  private mapCellSpan(r: RoomData): number {
+    return r.hallwayDoors && r.widthTiles === 37 ? 5 : 1;
   }
 
   private isAdjacentToVisited(rooms: RoomData[][], x: number, y: number): boolean {
@@ -1760,6 +1777,11 @@ export class UIScene extends Phaser.Scene {
     if (cur.connections.south && rooms[y + 1]?.[x]?.visited) return true;
     if (cur.connections.west && rooms[y]?.[x - 1]?.visited) return true;
     if (cur.connections.east && rooms[y]?.[x + 1]?.visited) return true;
+    if (cur.hallwayDoors) {
+      for (const d of cur.hallwayDoors) {
+        if (rooms[d.targetGy]?.[d.targetGx]?.visited) return true;
+      }
+    }
     return false;
   }
 }

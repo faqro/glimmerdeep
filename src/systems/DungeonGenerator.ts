@@ -521,6 +521,8 @@ export class DungeonGenerator {
     }
 
     this.placeMazeAndAnvilRooms(grid, levelIndex, floorSeed);
+    this.placeExtraHealingRoom(grid, levelIndex, floorSeed);
+    this.assignMerchantVariants(grid, floorSeed);
 
     // Populate each room's contents deterministically
     for (let y = 0; y < 6; y++) {
@@ -538,6 +540,41 @@ export class DungeonGenerator {
       modifier,
       rooms: grid as RoomData[][],
     };
+  }
+
+  // Gives each merchant room on the floor a different one of the 5 merchants (repeating only past 5).
+  // Uses its own RNG; every version of the game must perform these steps in this exact order.
+  private static assignMerchantVariants(grid: (RoomData | null)[][], floorSeed: number): void {
+    const rng = new SeededRandom(deriveSeed(floorSeed, 9003, 11));
+    const ids = rng.shuffle([0, 1, 2, 3, 4]);
+    let n = 0;
+    for (let y = 0; y < 6; y++) {
+      for (let x = 0; x < 6; x++) {
+        const r = grid[y][x];
+        if (r && r.type === 'merchant') {
+          r.merchantId = ids[n % ids.length];
+          n++;
+        }
+      }
+    }
+  }
+
+  // Floors 4-6 get a 50% chance of one extra healing room (healing rooms are normally ~2 per floor, so +25%).
+  // Uses its own RNG so the rest of the floor generates exactly as before.
+  // Every version of the game must perform these steps in this exact order with the same RNG calls.
+  private static placeExtraHealingRoom(grid: (RoomData | null)[][], levelIndex: number, floorSeed: number): void {
+    if (levelIndex < 3 || levelIndex > 5) return;
+    const rng = new SeededRandom(deriveSeed(floorSeed, 9002, 7));
+    if (!rng.chance(0.5)) return;
+    const candidates: RoomData[] = [];
+    for (let y = 0; y < 6; y++) {
+      for (let x = 0; x < 6; x++) {
+        const r = grid[y][x];
+        if (r && (r.type === 'combat' || r.type === 'hazard')) candidates.push(r);
+      }
+    }
+    if (candidates.length === 0) return;
+    rng.pick(candidates).type = 'healing';
   }
 
   // Maze rooms (floors 2-6, ~1 in 50 enemy rooms) and the single anvil room (floors 3-6, ~1 in 100 rooms) are
@@ -871,6 +908,7 @@ export class DungeonGenerator {
 
     if (room.type === 'start') {
       room.cleared = true;
+      room.healingUsed = false;
       return;
     }
 
@@ -1477,6 +1515,8 @@ export class DungeonGenerator {
     let chamberIdx = 0;
     const necroChestIdx = rng.int(0, 5);
     let chestIdx = 0;
+    const l7MerchantIds = new SeededRandom(deriveSeed(floorSeed, 9003, 11)).shuffle([0, 1, 2, 3, 4]);
+    let l7MerchantCount = 0;
 
     const populateLevel7Chamber = (room: RoomData, assignedType: RoomType, lootY: number, isTop: boolean): void => {
       if (assignedType === 'merchant') {
@@ -1485,6 +1525,8 @@ export class DungeonGenerator {
         room.type = 'merchant';
         room.cleared = false;
         room.shopStock = this.generateMerchantStock(levelIndex, rng);
+        room.merchantId = l7MerchantIds[l7MerchantCount % l7MerchantIds.length];
+        l7MerchantCount++;
       } else {
         this.populateRoom(room, biome, levelIndex, rng, playerCount);
       }

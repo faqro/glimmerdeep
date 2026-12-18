@@ -209,6 +209,15 @@ export const CONSUMABLES: Record<string, ConsumableDef> = {
     iconKey: 'item_chrono_hourglass',
     price: 32,
   },
+  pocket_watch: {
+    id: 'pocket_watch',
+    name: 'Pocket Watch',
+    rarity: 'rare',
+    description: 'Enemies and all projectiles move at quarter speed for 5s.',
+    maxUses: 1,
+    iconKey: 'item_pocket_watch',
+    price: 28,
+  },
   swap_orb: {
     id: 'swap_orb',
     name: 'Swap Orb',
@@ -362,6 +371,7 @@ export const STATUS_EFFECTS: Record<StatusEffectId, StatusEffectMeta> = {
   vitality: { id: 'vitality', label: 'Vitality', isPositive: true, color: 0xff75c3 },
   giant: { id: 'giant', label: 'Giant', isPositive: true, color: 0xff9f1c },
   burning: { id: 'burning', label: 'Burning', isPositive: false, color: 0xff6b35 },
+  acid_burning: { id: 'acid_burning', label: 'Acid Burn', isPositive: false, color: 0x9ef01a },
   poisoned: { id: 'poisoned', label: 'Poisoned', isPositive: false, color: 0x9ef01a },
   sluggish: { id: 'sluggish', label: 'Sluggish', isPositive: false, color: 0x9d4edd },
   fragile: { id: 'fragile', label: 'Fragile', isPositive: false, color: 0xff758f },
