@@ -1,0 +1,23 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../glimmerdeep-3ds"
+		},
+		{
+			"path": "../glimmerdeep-ds"
+		},
+		{
+			"path": "../glimmerdeep-psvita"
+		},
+		{
+			"path": "../glimmerdeep-wii"
+		},
+		{
+			"path": "../glimmerdeep-wiiu"
+		}
+	],
+	"settings": {}
+}
