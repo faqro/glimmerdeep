@@ -18,7 +18,7 @@ import { isAdDueAfterNextGame } from '../kaios/KaiOsProgress';
 import { getControlActionText } from '../systems/ControlHints';
 import { DungeonGenerator, GeneratedFloor } from '../systems/DungeonGenerator';
 import { inputSystem, localCoopSession } from '../systems/InputSystem';
-import { addItemToSlots, consumeUse, createItemInstance, hasArtifact, rollBossCombatItemId, rollRandomItemId, rollSecretChestItemId } from '../systems/InventorySystem';
+import { addItemToSlots, consumeUse, createItemInstance, hasArtifact, rollBossCombatItemId, rollBossSupplyItemId, rollRandomItemId, rollSecretChestItemId } from '../systems/InventorySystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import {
   net,
@@ -11077,7 +11077,7 @@ export class GameScene extends Phaser.Scene {
           if (e.aiTimerMs <= 0) {
             e.aiTimerMs = e.attackCooldownMs;
             for (const off of [-0.26, 0, 0.26]) {
-              this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 125, e.damage, 0xc084fc, false, e.uid, {
+              this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 90, 1, 0xc084fc, false, e.uid, {
                 textureKey: 'proj_needle',
                 rotateToVelocity: true,
                 inflictEffect: 'sluggish',
@@ -13449,7 +13449,37 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // Boss fights on floors 1-6: every 7s a common item drops if (items on the floor + items held) < 4. Ends when the boss dies.
+  private bossSupplyMs = 0;
+  private updateBossSupplyDrops(delta: number): void {
+    const room = this.currentRoom;
+    const bossAlive = this.activeEnemies.some((e) => e.isBoss && e.sprite.active);
+    if (!room || room.type !== 'boss' || this.levelIndex > 5 || room.bossDefeated || !bossAlive || this.isTutorial) {
+      this.bossSupplyMs = 0;
+      return;
+    }
+    if (!this.isRoomAuthority()) return;
+    this.bossSupplyMs += delta;
+    if (this.bossSupplyMs < 7000) return;
+    this.bossSupplyMs -= 7000;
+    let total = room.loot.filter((l) => !l.collected && l.kind === 'item').length;
+    const countHeld = (inv: Array<unknown | null>) => inv.filter((s) => s).length;
+    if (localCoopSession.active && this.localPlayers.length > 0) {
+      for (const lp of this.localPlayers) total += countHeld(lp.state.inventory);
+    } else {
+      total += countHeld(this.playerState.inventory);
+      for (const p of this.remotePlayers.values()) total += countHeld(p.inventory ?? []);
+    }
+    if (total >= 4) return;
+    const rng = new SeededRandom(Date.now());
+    const x = 40 + Math.floor(Math.random() * 97);
+    const y = 40 + Math.floor(Math.random() * 97);
+    this.spawnRoomLoot(`boss_sup_${Date.now()}`, 'item', x, y, rollBossSupplyItemId(rng));
+    SoundSystem.playPickup();
+  }
+
   private updateHazardsAndLoot(delta: number): void {
+    this.updateBossSupplyDrops(delta);
     const px = this.playerSprite.x;
     const py = this.playerSprite.y;
     if (this.isTutorial && this.currentRoom?.tutorialStep === 3 && px >= 94) {

@@ -111,6 +111,17 @@ export function rollItemIdByRarities(rng: SeededRandom, rarities: ItemRarity[], 
 }
 
 const NON_COMBAT_BOSS_DROP_IDS = new Set(['wandering_eye', 'lucky_acorn', 'moth_crown', 'starseed']);
+const BOSS_SUPPLY_EXCLUDED_IDS = new Set(['lucky_acorn', 'heartdew_potion', 'star_bomb']);
+
+// Common-rarity item dropped periodically during boss fights (floors 1-6)
+export function rollBossSupplyItemId(rng: SeededRandom): string {
+  const pool: string[] = [
+    ...CONSUMABLE_IDS.filter((id) => !CONSUMABLES[id].merchantOnly && CONSUMABLES[id].rarity === 'common'),
+    ...ARTIFACT_IDS.filter((id) => !ARTIFACTS[id].merchantOnly && ARTIFACTS[id].rarity === 'common'),
+    ...WEAPON_IDS.filter((id) => id !== 'moonblade' && !WEAPONS[id].merchantOnly && WEAPONS[id].rarity === 'common'),
+  ].filter((id) => !BOSS_SUPPLY_EXCLUDED_IDS.has(id));
+  return rng.pick(pool);
+}
 const MELEE_WEAPON_STYLES = new Set([
   'melee_arc',
   'heavy_slam',
