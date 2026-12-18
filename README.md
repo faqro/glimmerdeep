@@ -4,6 +4,7 @@
 
 Available on:
 - [Windows](https://github.com/faqro/glimmerdeep/releases/latest) (Solo/Online/Local)
+- [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [Android](https://github.com/faqro/glimmerdeep/releases/latest) (Solo/Online)
 - [Web/PWA](https://faqro.github.io/glimmerdeep) (Solo/Online)
 - [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (Solo)
@@ -17,7 +18,6 @@ Available on:
 
 Coming soon:
 - [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
-- [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 
 In consideration:
 - PS3 (Solo/Online/Local)
