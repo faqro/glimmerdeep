@@ -3047,6 +3047,14 @@ export class GameScene extends Phaser.Scene {
       SoundSystem.setMusicTrack(this.getNormalMusicTrack());
     }
 
+    // Floor 7 chest chambers also hold a healing shrine beside the chest
+    if (room.chamberShrine && !room.isTestRoom && !room.isTutorialRoom) {
+      const shrineY = room.gy === 0 ? 52 : 124;
+      this.specialObjs.shrine = this.add.image(140, shrineY, `obj_shrine_${Math.min(this.levelIndex, 6)}`).setDepth(6);
+      if (room.healingUsed) this.specialObjs.shrine.setAlpha(0.45);
+      this.roomGroup.add(this.specialObjs.shrine);
+    }
+
     // Special Room Objects
     if (room.type === 'merchant') {
       const mx = room.isTutorialRoom ? 64 : 88;

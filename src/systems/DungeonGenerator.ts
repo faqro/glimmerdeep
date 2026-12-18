@@ -1545,6 +1545,8 @@ export class DungeonGenerator {
       }
 
       if (assignedType !== 'merchant') {
+        room.chamberShrine = true;
+        room.healingUsed = false;
         let chestItemId: string;
         if (chestIdx === necroChestIdx) {
           chestItemId = 'necromancy_altar';

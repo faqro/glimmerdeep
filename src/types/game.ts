@@ -280,6 +280,8 @@ export interface RoomData {
   loot: LootSpawnState[];
   shopStock?: ShopStockItem[];
   merchantId?: number;
+  // Floor 7 side chambers with a chest also hold a healing shrine (uses healingUsed / healingUsedBy)
+  chamberShrine?: boolean;
   healingUsed?: boolean;
   healingUsedBy?: string[];
   eventUsed?: boolean;
