@@ -776,6 +776,18 @@ export class SettingsScene extends Phaser.Scene {
             } satisfies SettingOptionRow,
           ]
         : []),
+      ...(!isMobileBuild() && !isAndroidTvBuild() && !isKaiOsBuild()
+        ? [
+            {
+              label: 'HOLD TO ATTACK',
+              getValue: () => (settingsSystem.current.holdToAttack ? 'ON' : 'OFF'),
+              onChange: () => {
+                SoundSystem.playSwing();
+                settingsSystem.update({ holdToAttack: !settingsSystem.current.holdToAttack });
+              },
+            } satisfies SettingOptionRow,
+          ]
+        : []),
       ...(isDesktopBuild() || (isAndroidTvBuild() && !isKaiOsBuild())
         ? [
             {

@@ -1,6 +1,6 @@
 // Temporary testing overlay: per-run average damage dealt to the player by each enemy type encountered.
 // Set to false to disable the overlay and all tracking.
-export const ENEMY_DAMAGE_DEBUG = true;
+export const ENEMY_DAMAGE_DEBUG = false;
 
 interface Entry {
   name: string;

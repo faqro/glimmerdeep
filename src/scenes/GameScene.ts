@@ -1285,7 +1285,7 @@ export class GameScene extends Phaser.Scene {
         if (pointer.rightButtonDown()) {
           this.handleSecondaryAction();
         } else if (this.attackCooldownMs > 0 || this.dodgeMs > 0) {
-          // Only a click made just before the weapon is ready is remembered (short input buffer, no hold-to-fire)
+          // Only a click made just before the weapon is ready is remembered (short input buffer when hold-to-attack is off)
           if (this.attackCooldownMs <= 120 && this.dodgeMs <= 120) this.bufferedMouseAttackMs = 200;
         } else {
           this.handlePrimaryAttack();
@@ -8539,6 +8539,17 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private isMouseHoldAttackActive(): boolean {
+    return (
+      settingsSystem.current.holdToAttack &&
+      !isMobileMode() &&
+      !this.ui.isOverlayOpen() &&
+      !this.ui.wasShopClosedRecently() &&
+      this.input.activePointer.leftButtonDown() &&
+      !this.input.activePointer.wasTouch
+    );
+  }
+
   private updatePlayerMovement(time: number, delta: number): void {
     if (this.playerState.downed) {
       this.playerSprite.setVelocity(0, 0);
@@ -8615,6 +8626,9 @@ export class GameScene extends Phaser.Scene {
         if (this.keys.d.isDown || this.keys.right.isDown) dx += 1;
         if (this.keys.w.isDown || this.keys.up.isDown) dy -= 1;
         if (this.keys.s.isDown || this.keys.down.isDown) dy += 1;
+        if (this.isMouseHoldAttackActive()) {
+          this.handlePrimaryAttack();
+        }
         wantDodge =
           Phaser.Input.Keyboard.JustDown(this.keys.space) ||
           Phaser.Input.Keyboard.JustDown(this.keys.shift);
@@ -8664,6 +8678,10 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (!this.ui.isOverlayOpen() && (inputSystem.consumeAction('attack') || inputSystem.isActionHeld('attack'))) {
+        this.handlePrimaryAttack();
+      }
+
+      if (inputSystem.controlType === 'keyboard' && this.isMouseHoldAttackActive()) {
         this.handlePrimaryAttack();
       }
 
@@ -12531,28 +12549,19 @@ export class GameScene extends Phaser.Scene {
           }
         } else if (mode === 1) {
           // Lub-dub heartbeat shockwave pulse (2 spaced rings, dodgeable or outrangeable)
-          this.everheartPulses.push({ x: bx, y: by, radius: 14, maxRadius: 96, hit: false });
+          this.everheartPulses.push({ x: bx, y: by, radius: 14, maxRadius: 72, hit: false });
           this.time.delayedCall(520, () => {
             if (e.sprite.active && this.currentRoom.type === 'boss') {
-              this.everheartPulses.push({ x: e.sprite.x, y: e.sprite.y, radius: 14, maxRadius: 96, hit: false });
+              this.everheartPulses.push({ x: e.sprite.x, y: e.sprite.y, radius: 14, maxRadius: 72, hit: false });
             }
           });
         } else {
-          // Withering life-drain tether (if in range) or shadow mote summon
+          // Withering life-drain tether (if in range), otherwise another heartbeat pulse
           if (dist <= 76 && !this.playerState.downed) {
             this.everheartTetherMs = 1800;
             this.ui.showToast('Everheart tether! Move away to break!', '#ff47b6');
           } else {
-            const minionCount = this.activeEnemies.filter((m) => !m.isBoss && m.sprite.active).length;
-            if (minionCount < 2) {
-              const sx = Phaser.Math.Clamp(bx + (Math.random() < 0.5 ? -24 : 24), 28, 148);
-              const sy = Phaser.Math.Clamp(by + (Math.random() < 0.5 ? -20 : 20), 28, 148);
-              const addDef = ENEMIES.shadow_mote;
-              this.spawnEnemyEntity(`boss_add_${Date.now()}_${step}`, 'shadow_mote', sx, sy, addDef.hp, addDef.hp, false, false);
-              this.spawnParticles(sx, sy, bossDef.accentColor, 8);
-            } else {
-              this.everheartPulses.push({ x: bx, y: by, radius: 14, maxRadius: 96, hit: false });
-            }
+            this.everheartPulses.push({ x: bx, y: by, radius: 14, maxRadius: 72, hit: false });
           }
         }
       }
@@ -14526,7 +14535,8 @@ export class GameScene extends Phaser.Scene {
 
   private isRoomAcidRainActive(gx: number, gy: number): boolean {
     if (this.levelIndex !== 5) return false;
-    if (this.floor.rooms[gy]?.[gx]?.type === 'boss') return false;
+    const roomType = this.floor.rooms[gy]?.[gx]?.type;
+    if (roomType === 'boss' || roomType === 'puzzle' || roomType === 'merchant' || roomType === 'healing' || roomType === 'event' || roomType === 'treasure') return false;
     const offset = this.roomWeatherOffsets.get(`${gx},${gy}`) ?? 15000;
     const phase = (this.floorWeatherElapsedMs + offset) % 60000;
     return phase < 15000;

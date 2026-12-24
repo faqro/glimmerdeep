@@ -22,6 +22,7 @@ export interface GameSettings {
   smartphoneControllers: boolean;
   mobileControls: boolean;
   autoAim: boolean;
+  holdToAttack: boolean;
 }
 
 // Mirrors isMobileBuild() (which can't be imported here without a circular dependency)
@@ -45,6 +46,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   smartphoneControllers: false,
   mobileControls: false,
   autoAim: IS_MOBILE_DEFAULT,
+  holdToAttack: false,
 };
 
 const PROFANITY_B64 =
@@ -130,6 +132,9 @@ class SettingsManager {
       }
       if (typeof parsed.autoAim === 'boolean') {
         this.data.autoAim = parsed.autoAim;
+      }
+      if (typeof parsed.holdToAttack === 'boolean') {
+        this.data.holdToAttack = parsed.holdToAttack;
       }
     } catch {
       // ignore storage errors
