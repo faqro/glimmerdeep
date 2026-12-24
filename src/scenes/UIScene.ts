@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
+import { ENEMY_DAMAGE_DEBUG } from '../systems/EnemyDamageDebug';
 import { SoundSystem } from '../audio/SoundSystem';
 import { BIOMES, LEVEL_MODIFIERS } from '../data/biomes';
 import { applyRarityTextStyle, ARTIFACTS, CONSUMABLES, STATUS_EFFECTS } from '../data/items';
@@ -100,6 +101,11 @@ export class UIScene extends Phaser.Scene {
   private promptIcon!: Phaser.GameObjects.Image;
   private promptTxt!: Phaser.GameObjects.BitmapText;
   private toastTxt!: Phaser.GameObjects.BitmapText;
+  private debugEnemyTxt?: Phaser.GameObjects.BitmapText;
+
+  setDebugEnemyStats(text: string): void {
+    if (this.debugEnemyTxt && this.debugEnemyTxt.text !== text) this.debugEnemyTxt.setText(text);
+  }
   private toastTimer?: Phaser.Time.TimerEvent;
 
   private mapOverlay!: Phaser.GameObjects.Container;
@@ -303,6 +309,10 @@ export class UIScene extends Phaser.Scene {
     this.promptTxt = addPixelText(this, 180, 254, '', 8, 0xffffff, 0, 0.5, 220).setVisible(false);
 
     this.toastTxt = addPixelText(this, 180, 12, '', 8, 0x66ffd9, 0.5, 0, 220).setDepth(20).setVisible(false);
+
+    if (ENEMY_DAMAGE_DEBUG) {
+      this.debugEnemyTxt = addPixelText(this, 358, 266, '', 8, 0xffe066, 1, 1).setDepth(25).setRightAlign();
+    }
 
     // Top-center Boss HP Bar
     this.bossContainer = this.add.container(180, 14).setVisible(false);

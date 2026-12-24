@@ -3,6 +3,7 @@ import { addPixelText } from '../assets/PixelFont';
 import { BIOMES } from '../data/biomes';
 import { getMerchantName, getMerchantTextureKey } from '../data/merchants';
 import { BOSSES, ENEMIES } from '../data/enemies';
+import { ENEMY_DAMAGE_DEBUG, downloadEnemyDamageReport, formatEnemyDamageStats, recordEnemyDamage, recordEnemyEncounter, resetEnemyDamageStats } from '../systems/EnemyDamageDebug';
 import { ARTIFACTS, CONSUMABLES, STATUS_EFFECTS } from '../data/items';
 import { getPetById, getSavedPetId, PetDef } from '../data/pets';
 import { ROOM_TEMPLATES } from '../data/roomTemplates';
@@ -197,6 +198,7 @@ interface ActiveProjectile {
   fromPlayer: boolean;
   ownerId: string;
   shooterUid?: string;
+  sourceDefId?: string;
   damage: number;
   color: number;
   vx: number;
@@ -433,11 +435,11 @@ export class GameScene extends Phaser.Scene {
   private playerWindSlowTinted = false;
   private floorWeatherElapsedMs = 0;
   private roomWeatherOffsets = new Map<string, number>();
-  private acidRainDmgTimerMs = 3500;
+  private acidRainDmgTimerMs = 7000;
   private roomWindTimers = new Map<string, number>();
   private weatherGfx?: Phaser.GameObjects.Graphics;
   private rainDrops: Array<{ x: number; y: number; vx: number; vy: number; len: number; targetY: number }> = [];
-  private rainSplashes: Array<{ x: number; y: number; lifeMs: number; maxLifeMs: number; color: number }> = [];
+  private rainSplashes: Array<{ x: number; y: number; lifeMs: number; maxLifeMs: number; color: number; acid?: boolean }> = [];
   private windStreaks: Array<{ x: number; y: number; vx: number; len: number; lifeMs: number; maxLifeMs: number }> = [];
   private cometTrailActiveMs = 0;
   private cometTrailAccumMs = 0;
@@ -675,8 +677,8 @@ export class GameScene extends Phaser.Scene {
   }): void {
     this.levelIndex = data.levelIndex ?? 0;
     this.floorSeed = data.floorSeed ?? getDailySeed(this.levelIndex);
+    if (data.resetRun || !data.carryPlayer) resetEnemyDamageStats();
     this.soloRunScoreSubmitted = false;
-    this.previousFloorsRoomsCleared =
       data.resetRun || !data.carryPlayer ? 0 : (data.carryRoomsCleared ?? 0);
     this.runStartMs = data.resetRun || !data.carryRunStartMs ? Date.now() : data.carryRunStartMs;
     this.runFlags =
@@ -3592,6 +3594,7 @@ export class GameScene extends Phaser.Scene {
     if (!def) return;
     if (isBoss) JournalSystem.discoverBoss(defId);
     else if (defId !== 'tutorial_dummy') JournalSystem.discoverEnemy(defId);
+    if (defId !== 'tutorial_dummy') recordEnemyEncounter(defId, def.name, `${this.levelIndex}:${uid}`);
     const sprite = this.physics.add.sprite(x, y, def.spriteKey, 0).setDepth(9);
     if (defId === 'tutorial_dummy') {
       sprite.setTint(0xd4a373);
@@ -6558,6 +6561,7 @@ export class GameScene extends Phaser.Scene {
       slimeSplatter?: boolean;
       inflictEffect?: StatusEffectId;
       inflictDurationMs?: number;
+      sourceDefId?: string;
     }
   ): void {
     const tex = opts?.textureKey ?? 'proj_orb';
@@ -6575,6 +6579,7 @@ export class GameScene extends Phaser.Scene {
       fromPlayer: false,
       ownerId: 'enemy',
       shooterUid,
+      sourceDefId: opts?.sourceDefId ?? this.activeEnemies.find((en) => en.uid === shooterUid)?.defId,
       damage,
       color,
       vx: Math.cos(angle) * speed,
@@ -6680,6 +6685,7 @@ export class GameScene extends Phaser.Scene {
         for (let k = 0; k < 2; k++) {
           const da = Math.random() * Math.PI * 2;
           this.createEnemyProjectile(ex, ey, da, 85, enemy.damage, 0xa6ff4d, false, undefined, {
+            sourceDefId: enemy.defId,
             textureKey: 'proj_glob',
             scale: 0.8,
             lifeMs: 650,
@@ -6690,6 +6696,7 @@ export class GameScene extends Phaser.Scene {
         for (let k = 0; k < 4; k++) {
           const da = Math.PI / 4 + (Math.PI / 2) * k;
           this.createEnemyProjectile(ex, ey, da, 115, enemy.damage, 0xffd275, false, undefined, {
+            sourceDefId: enemy.defId,
             textureKey: 'proj_gear',
             scale: 0.85,
             lifeMs: 900,
@@ -6886,7 +6893,7 @@ export class GameScene extends Phaser.Scene {
       const shrineX = this.specialObjs.shrine.x;
       const shrineY = this.specialObjs.shrine.y;
       this.markActorUsedHealing(this.currentRoom, this.playerState.id);
-      const heal = this.floor.modifier === 'lunar_bloom' ? 6 : 4;
+      const heal = this.currentRoom.type === 'start' || this.floor.modifier === 'lunar_bloom' ? 6 : 4;
       this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + heal);
       this.runFlags.healedAtAll = true;
       SoundSystem.playHeal();
@@ -7610,7 +7617,7 @@ export class GameScene extends Phaser.Scene {
 
   // fromBurn: the tick of a burn that started before the Titan Shroom; all other damage is ignored while giant
   // fromProjectile: an enemy projectile still hurts during an Umbral Lance charge, unlike body contact, hazards and everything else
-  private damagePlayer(rawDmg: number, fromBurn = false, fromProjectile = false): void {
+  private damagePlayer(rawDmg: number, fromBurn = false, fromProjectile = false, sourceDefId?: string): void {
     if (this.playerState.name === 'ADMIN' || net.localName === 'ADMIN') return;
     const chargeBlocks = this.dodgeMs > 0 && !(fromProjectile && this.lanceChargeMs > 0);
     if (this.invulnMs > 0 || this.roomEntryGraceMs > 0 || chargeBlocks || this.playerState.downed) return;
@@ -7647,7 +7654,9 @@ export class GameScene extends Phaser.Scene {
       dmg -= absorbed;
     }
 
+    const hpBefore = this.playerState.hp;
     this.playerState.hp = Math.max(0, this.playerState.hp - dmg);
+    if (sourceDefId) recordEnemyDamage(sourceDefId, hpBefore - this.playerState.hp);
     this.invulnMs = 750;
     this.playerHitFlashMs = 120;
     if (this.playerState.paletteId === 'chicken_man') SoundSystem.playSqueak();
@@ -7738,6 +7747,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (net.mode === 'solo') {
+      downloadEnemyDamageReport(this.levelIndex + 1);
       this.submitSoloRunScoreIfEligible(false);
       this.scene.stop('UIScene');
       this.scene.start('GameOverScene', {
@@ -7775,6 +7785,7 @@ export class GameScene extends Phaser.Scene {
   private triggerGameOver(victory: boolean): void {
     if (this.transitioningLevel) return;
     this.transitioningLevel = true;
+    if (!victory) downloadEnemyDamageReport(this.levelIndex + 1);
     SoundSystem.stopBossEvilLaughLoop();
     this.scene.stop('UIScene');
     this.scene.start('GameOverScene', {
@@ -8088,6 +8099,7 @@ export class GameScene extends Phaser.Scene {
       this.fakeNpcs.update(delta);
     }
     this.roomEntryGraceMs = Math.max(0, this.roomEntryGraceMs - delta);
+    if (ENEMY_DAMAGE_DEBUG) this.ui.setDebugEnemyStats(formatEnemyDamageStats());
     phoneControllerHost.uiForwarding = this.paused || this.ui.isOverlayOpen();
     phoneControllerHost.uiForwardPause = false;
     mobileInput.gameplayActive =
@@ -10354,7 +10366,7 @@ export class GameScene extends Phaser.Scene {
     const hurt = (dmg: number) => {
       if (this.playerState.downed || this.followerBossHitCdMs > 0) return;
       this.followerBossHitCdMs = 450;
-      this.damagePlayer(dmg);
+      this.damagePlayer(dmg, false, false, boss.defId);
     };
     const bx = boss.sprite.x;
     const by = boss.sprite.y;
@@ -10401,7 +10413,7 @@ export class GameScene extends Phaser.Scene {
           liveHits.add(key);
           if (!this.followerThornHit.has(key) && !this.playerState.downed && Phaser.Math.Distance.Between(px, py, x, y) <= 14) {
             this.followerThornHit.add(key);
-            this.damagePlayer(boss.damage);
+            this.damagePlayer(boss.damage, false, false, boss.defId);
           }
         }
       }
@@ -10420,7 +10432,7 @@ export class GameScene extends Phaser.Scene {
           Math.abs(Phaser.Math.Distance.Between(px, py, x, y) - radius) < 6
         ) {
           this.followerThornHit.add(key);
-          this.damagePlayer(Math.max(1, boss.damage - 1));
+          this.damagePlayer(Math.max(1, boss.damage - 1), false, false, boss.defId);
         }
       }
       for (const key of this.followerThornHit) {
@@ -10659,7 +10671,7 @@ export class GameScene extends Phaser.Scene {
         this.updateCrystalShields(e, delta);
         const playerDist = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, this.playerSprite.x, this.playerSprite.y);
         if (playerDist < (e.isBoss ? 20 : 12)) {
-          this.damagePlayer(e.damage);
+          this.damagePlayer(e.damage, false, false, e.defId);
         }
         for (const sk of [...this.summonedSkeletons]) {
           if (!sk.sprite.active || sk.hitFlashMs > 0) continue;
@@ -10859,7 +10871,7 @@ export class GameScene extends Phaser.Scene {
                 StatusEffectManager.addEffect(this.playerState.statusEffects, 'poisoned', 2500);
                 this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0x9ef01a, 4);
               }
-              this.damagePlayer(e.damage);
+              this.damagePlayer(e.damage, false, false, e.defId);
             });
           }
         }
@@ -10870,7 +10882,7 @@ export class GameScene extends Phaser.Scene {
             StatusEffectManager.addEffect(this.playerState.statusEffects, 'poisoned', 2500);
             this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0x9ef01a, 4);
           }
-          this.damagePlayer(e.damage);
+          this.damagePlayer(e.damage, false, false, e.defId);
         }
       }
 
@@ -12154,14 +12166,14 @@ export class GameScene extends Phaser.Scene {
           const baseAngle = Math.random() < 0.5 ? 0 : Math.PI / 4;
           for (let i = 0; i < bolts; i++) {
             const a = baseAngle + (Math.PI * 2 * i) / bolts;
-            this.createEnemyProjectile(e.sprite.x, e.sprite.y, a, 110, projDmg, bossDef.accentColor, false);
+            this.createEnemyProjectile(e.sprite.x, e.sprite.y, a, 110, projDmg, bossDef.accentColor, false, undefined, { sourceDefId: e.defId });
           }
         } else if (pattern < 0.8) {
           e.windupMs = 420;
           e.sprite.setTint(0xffe066);
         } else {
           for (const off of [-0.25, 0, 0.25]) {
-            this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 130, projDmg, bossDef.accentColor, false);
+            this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 130, projDmg, bossDef.accentColor, false, undefined, { sourceDefId: e.defId });
           }
         }
         return;
@@ -12191,17 +12203,17 @@ export class GameScene extends Phaser.Scene {
           const bolts = e.phase === 2 ? 10 : 6;
           const rot = step * 0.45;
           for (let i = 0; i < bolts; i++) {
-            this.createEnemyProjectile(e.sprite.x, e.sprite.y, rot + (Math.PI * 2 * i) / bolts, 115, e.damage, bossDef.accentColor, false);
+            this.createEnemyProjectile(e.sprite.x, e.sprite.y, rot + (Math.PI * 2 * i) / bolts, 115, e.damage, bossDef.accentColor, false, undefined, { sourceDefId: e.defId });
           }
         } else if (step % 3 === 1) {
           // Fast aimed twin laser
           for (const off of [-0.1, 0.1]) {
-            this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 175, e.damage, 0xffffff, false);
+            this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 175, e.damage, 0xffffff, false, undefined, { sourceDefId: e.defId });
           }
         } else {
           // 2-way burst aimed at player
           for (const off of [-0.2, 0.2]) {
-            this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 140, e.damage, bossDef.accentColor, false);
+            this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 140, e.damage, bossDef.accentColor, false, undefined, { sourceDefId: e.defId });
           }
         }
       }
@@ -12225,7 +12237,7 @@ export class GameScene extends Phaser.Scene {
           const bolts = e.phase === 2 ? 12 : 8;
           const offset = (step % 2) * (Math.PI / bolts);
           for (let i = 0; i < bolts; i++) {
-            this.createEnemyProjectile(e.sprite.x, e.sprite.y, offset + (Math.PI * 2 * i) / bolts, 85, e.damage, bossDef.accentColor, false);
+            this.createEnemyProjectile(e.sprite.x, e.sprite.y, offset + (Math.PI * 2 * i) / bolts, 85, e.damage, bossDef.accentColor, false, undefined, { sourceDefId: e.defId });
           }
         }
       }
@@ -12336,9 +12348,9 @@ export class GameScene extends Phaser.Scene {
             if (hitLaserTarget !== undefined) {
               this.witchLaserHitCooldownMs = 450;
               if (hitLaserTarget) {
-                this.withLocalPlayer(hitLaserTarget, () => this.damagePlayer(e.damage));
+                this.withLocalPlayer(hitLaserTarget, () => this.damagePlayer(e.damage, false, false, e.defId));
               } else {
-                this.damagePlayer(e.damage);
+                this.damagePlayer(e.damage, false, false, e.defId);
               }
               endX = rx;
               endY = ry;
@@ -12423,12 +12435,12 @@ export class GameScene extends Phaser.Scene {
               for (const lp of this.localPlayers) {
                 if (!lp.state.downed && Phaser.Math.Distance.Between(lp.sprite.x, lp.sprite.y, th.x, th.y) <= 14) {
                   th.hit = true;
-                  this.withLocalPlayer(lp, () => this.damagePlayer(e.damage));
+                  this.withLocalPlayer(lp, () => this.damagePlayer(e.damage, false, false, e.defId));
                 }
               }
             } else if (!this.playerState.downed && Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, th.x, th.y) <= 14) {
               th.hit = true;
-              this.damagePlayer(e.damage);
+              this.damagePlayer(e.damage, false, false, e.defId);
             }
           }
           if (th.timerMs <= 0) {
@@ -12454,14 +12466,14 @@ export class GameScene extends Phaser.Scene {
               const pd = Phaser.Math.Distance.Between(lp.sprite.x, lp.sprite.y, pulse.x, pulse.y);
               if (Math.abs(pd - pulse.radius) < 6) {
                 pulse.hit = true;
-                this.withLocalPlayer(lp, () => this.damagePlayer(Math.max(1, e.damage - 1)));
+                this.withLocalPlayer(lp, () => this.damagePlayer(Math.max(1, e.damage - 1), false, false, e.defId));
               }
             }
           } else if (!this.playerState.downed && this.dodgeMs <= 0) {
             const pd = Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, pulse.x, pulse.y);
             if (Math.abs(pd - pulse.radius) < 6) {
               pulse.hit = true;
-              this.damagePlayer(Math.max(1, e.damage - 1));
+              this.damagePlayer(Math.max(1, e.damage - 1), false, false, e.defId);
             }
           }
         }
@@ -12485,7 +12497,7 @@ export class GameScene extends Phaser.Scene {
           gfx.lineStyle(1.5, 0xff47b6, 0.95);
           gfx.lineBetween(bx, by, this.playerSprite.x, this.playerSprite.y);
           if (this.everheartTetherMs <= 0) {
-            this.damagePlayer(2);
+            this.damagePlayer(2, false, false, e.defId);
             e.hp = Math.min(e.maxHp, e.hp + 4);
             this.spawnParticles(bx, by, 0xff47b6, 10);
             this.ui.showToast('Everheart drained your vitality!', '#ff47b6');
@@ -12597,9 +12609,9 @@ export class GameScene extends Phaser.Scene {
           this.spawnSlimeSplatter(p.sprite.x, p.sprite.y, true);
         }
         if (p.sporeBurst) {
-          this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
+          this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color, p.sourceDefId);
         }
-        this.damagePlayer(p.damage, false, true);
+        this.damagePlayer(p.damage, false, true, p.sourceDefId);
         return 'hit';
       }
       return 'miss';
@@ -12652,7 +12664,7 @@ export class GameScene extends Phaser.Scene {
         if (p.starBomb && p.sprite.active) {
           this.triggerStarBomb(p.sprite.x, p.sprite.y, !!(p.fromRemoteEvent || p.netSynced));
         } else if (p.sporeBurst && p.sprite.active) {
-          this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
+          this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color, p.sourceDefId);
         } else if (p.slimeSplatter && !p.fromPlayer && p.sprite.active) {
           this.spawnSlimeSplatter(p.sprite.x, p.sprite.y, true);
         } else if (p.bubbled && p.sprite.active) {
@@ -12962,7 +12974,7 @@ export class GameScene extends Phaser.Scene {
           this.spawnStarShatterShards(sx, sy, p.ownerId);
           if (!p.fromRemoteEvent && !p.netSynced) this.tryOpenAdjacentSecretWall(sx, sy);
         } else if (p.sporeBurst) {
-          this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
+          this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color, p.sourceDefId);
         } else if (p.healsAlly) {
           const spd = Math.hypot(p.vx, p.vy) || 1;
           const dropX = p.sprite.x - (p.vx / spd) * 6;
@@ -13207,7 +13219,7 @@ export class GameScene extends Phaser.Scene {
         }
         if (!p.fromPlayer && p.sprite.active && this.fakeNpcs?.tryHurtAt(p.sprite.x, p.sprite.y, 10)) {
           if (p.slimeSplatter) this.spawnSlimeSplatter(p.sprite.x, p.sprite.y, true);
-          if (p.sporeBurst) this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color);
+          if (p.sporeBurst) this.spawnEnemySporeBurst(p.sprite.x, p.sprite.y, p.damage, p.color, p.sourceDefId);
           p.sprite.destroy();
           this.projectiles.splice(i, 1);
           continue;
@@ -13227,12 +13239,13 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private spawnEnemySporeBurst(x: number, y: number, damage: number, color: number): void {
+  private spawnEnemySporeBurst(x: number, y: number, damage: number, color: number, sourceDefId?: string): void {
     this.spawnParticles(x, y, color, 5);
     const baseAngle = Math.random() * Math.PI * 2;
     for (let k = 0; k < 3; k++) {
       const a = baseAngle + (Math.PI * 2 * k) / 3;
       this.createEnemyProjectile(x, y, a, 95, damage, color, false, undefined, {
+        sourceDefId,
         textureKey: 'proj_spore',
         scale: 0.78,
         lifeMs: 650,
@@ -14474,7 +14487,7 @@ export class GameScene extends Phaser.Scene {
   private initFloorWeather(): void {
     this.floorWeatherElapsedMs = 0;
     this.roomWeatherOffsets.clear();
-    this.acidRainDmgTimerMs = 3500;
+    this.acidRainDmgTimerMs = 7000;
     this.roomWindTimers.clear();
     this.rainDrops = [];
     this.rainSplashes = [];
@@ -14513,6 +14526,7 @@ export class GameScene extends Phaser.Scene {
 
   private isRoomAcidRainActive(gx: number, gy: number): boolean {
     if (this.levelIndex !== 5) return false;
+    if (this.floor.rooms[gy]?.[gx]?.type === 'boss') return false;
     const offset = this.roomWeatherOffsets.get(`${gx},${gy}`) ?? 15000;
     const phase = (this.floorWeatherElapsedMs + offset) % 60000;
     return phase < 15000;
@@ -14577,7 +14591,7 @@ export class GameScene extends Phaser.Scene {
     if (isAcidRain) {
       this.acidRainDmgTimerMs -= delta;
       if (this.acidRainDmgTimerMs <= 0) {
-        this.acidRainDmgTimerMs = 3500;
+        this.acidRainDmgTimerMs = 7000;
         if (localCoopSession.active) {
           for (const lp of this.localPlayers) {
             if (!lp.state.downed) {
@@ -14589,11 +14603,11 @@ export class GameScene extends Phaser.Scene {
         }
       }
     } else {
-      this.acidRainDmgTimerMs = 3500;
+      this.acidRainDmgTimerMs = 7000;
     }
 
     const showRain = isNormalRain || isAcidRain;
-    SoundSystem.setRainActive(showRain);
+    SoundSystem.setRainActive(showRain, isAcidRain);
     const showSplashes = this.rainSplashes.length > 0;
     const showWind = this.windStreaks.length > 0;
 
@@ -14640,8 +14654,9 @@ export class GameScene extends Phaser.Scene {
               x: d.x,
               y: d.targetY + d.len,
               lifeMs: 0,
-              maxLifeMs: 500,
+              maxLifeMs: isAcidRain ? 650 : 500,
               color: rainColor,
+              acid: isAcidRain,
             });
           }
           d.y = Phaser.Math.FloatBetween(-14, -2);
@@ -14667,6 +14682,25 @@ export class GameScene extends Phaser.Scene {
           continue;
         }
         const t = sp.lifeMs / sp.maxLifeMs;
+        if (sp.acid) {
+          // Acid sizzles: a small scorch mark darkens then fades, with a few vapour wisps rising off it
+          const scorchA = Math.sin(Math.min(1, t * 1.6) * Math.PI) * 0.3;
+          this.weatherGfx.fillStyle(0x1a2e12, scorchA);
+          this.weatherGfx.fillEllipse(sp.x, sp.y, 4 + t * 1.5, 2 + t * 0.8);
+          if (t < 0.35) {
+            this.weatherGfx.fillStyle(0xd9f99d, (1 - t / 0.35) * 0.5);
+            this.weatherGfx.fillRect(Math.round(sp.x - 1), Math.round(sp.y - 1), 2, 1);
+          }
+          for (let k = 0; k < 3; k++) {
+            const phase = t * 1.2 - k * 0.12;
+            if (phase <= 0 || phase >= 1) continue;
+            const wx = sp.x + (k - 1) * 2 + Math.sin(phase * 6 + sp.x) * 0.8;
+            const wy = sp.y - 1 - phase * 7;
+            this.weatherGfx.fillStyle(0xbef264, (1 - phase) * 0.35);
+            this.weatherGfx.fillRect(Math.round(wx), Math.round(wy), 1, 1);
+          }
+          continue;
+        }
         const alpha = (1 - t) * 0.48;
         const rx = 1 + t * 2.5;
         const ry = 0.6 + t * 1.2;

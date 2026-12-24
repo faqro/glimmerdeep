@@ -10,6 +10,7 @@ import bossDeadSfxUrl from './bossdead.ogg';
 import bossEvilLaughSfxUrl from './bossevillaugh.ogg';
 import windGustSfxUrl from './windgust.ogg';
 import rainLoopSfxUrl from './rainloop.ogg';
+import acidRainLoopSfxUrl from './acidrainloop.ogg';
 import arrowHitSfxUrl from './arrowhit.ogg';
 import bowDrawSfxUrl from './bowdraw.ogg';
 import bubblePopSfxUrl from './bubblepop.ogg';
@@ -64,6 +65,7 @@ class SoundSystemImpl {
   private lastEnemyShootAt = 0;
   private rainAudio: HTMLAudioElement | null = null;
   private rainActive = false;
+  private rainAcid = false;
   private rainFadeFactor = 0;
   private rainFadeTimer: number | null = null;
   private cicadaAudio: HTMLAudioElement | null = null;
@@ -233,13 +235,19 @@ class SoundSystemImpl {
     this.playOggSfx(windGustSfxUrl, 0.36 * sfxMult);
   }
 
-  setRainActive(active: boolean): void {
+  setRainActive(active: boolean, acid = false): void {
     if (typeof window === 'undefined') return;
-    if (this.rainActive === active) return;
+    if (this.rainActive === active && (!active || this.rainAcid === acid)) return;
     this.rainActive = active;
 
+    if (active && this.rainAudio && this.rainAcid !== acid) {
+      this.rainAudio.pause();
+      this.rainAudio = null;
+    }
+    if (active) this.rainAcid = acid;
+
     if (!this.rainAudio) {
-      const audio = new Audio(rainLoopSfxUrl);
+      const audio = new Audio(this.rainAcid ? acidRainLoopSfxUrl : rainLoopSfxUrl);
       audio.loop = true;
       audio.volume = 0;
       audio.muted = this._muted;
