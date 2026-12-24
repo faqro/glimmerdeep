@@ -3,6 +3,7 @@
 16-bit top-down cozy dungeon roguelike built with Phaser, TypeScript, Vite, Electron, and Capacitor.
 
 Available on:
+- [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
 - [Windows](https://github.com/faqro/glimmerdeep/releases/latest) (Solo/Online/Local)
 - [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [Android](https://github.com/faqro/glimmerdeep/releases/latest) (Solo/Online)
@@ -15,9 +16,6 @@ Available on:
 - [Fire OS (Mobile/Fire TV)](https://www.amazon.com/dp/B0HBQNVH68/) (Solo/Online, Local for Fire TV)
 - [Microsoft Store](https://www.microsoft.com/store/productid/9n7hmz3wn4zj) (Solo/Online)
 - [KaiOS](https://webstore.kaiostech.com/apps?bundle_id=com.orion.glimmerdeep) (Solo/Online)
-
-Coming soon:
-- [Steam (Windows/Linux/macOS)](https://store.steampowered.com/app/1715140) (Solo/Online/Local)
 
 In consideration:
 - PS3 (Solo/Online/Local)
