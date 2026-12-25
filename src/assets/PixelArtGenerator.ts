@@ -2289,6 +2289,20 @@ export class PixelArtGenerator {
         ],
         pal: { o: '#100d24', G: '#ffd275', C: '#6ef3ff', w: '#ffffff', Y: '#ffe066' },
       },
+      item_firebreathing: {
+        rows: [
+          '.....oooo.......',
+          '.....oGGo.......',
+          '....oooooo......',
+          '...oOOOOOOo.....',
+          '..oOOwOYOOOo....',
+          '..oOOOYYYOOo....',
+          '..oOOYYYYYOo....',
+          '...oOOOOOOo.....',
+          '....oooooo......',
+        ],
+        pal: { o: '#100d24', G: '#ffd275', O: '#ff6b1a', Y: '#ffe066', w: '#ffffff' },
+      },
       item_everheart_elixir: {
         rows: [
           '.....oooo.......',

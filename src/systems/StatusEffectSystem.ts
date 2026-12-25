@@ -4,7 +4,12 @@ import { ActiveStatusEffect, StatusEffectId } from '../types/game';
 export class StatusEffectManager {
   static addEffect(effects: ActiveStatusEffect[], id: StatusEffectId, durationMs: number): void {
     // Giant players can't catch fire
-    if ((id === 'burning' || id === 'acid_burning') && this.has(effects, 'giant')) return;
+    if ((id === 'burning' || id === 'acid_burning') && (this.has(effects, 'giant') || this.has(effects, 'fireproof'))) return;
+    if (id === 'fireproof') {
+      for (let i = effects.length - 1; i >= 0; i--) {
+        if (effects[i].id === 'burning' || effects[i].id === 'acid_burning') effects.splice(i, 1);
+      }
+    }
     // Fire and acid burns are mutually exclusive: the most recent one replaces the other
     if (id === 'burning' || id === 'acid_burning') {
       const other = id === 'burning' ? 'acid_burning' : 'burning';

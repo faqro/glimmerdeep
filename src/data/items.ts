@@ -137,6 +137,15 @@ export const CONSUMABLES: Record<string, ConsumableDef> = {
     iconKey: 'item_starlight_brew',
     price: 20,
   },
+  firebreathing: {
+    id: 'firebreathing',
+    name: 'Firebreathing',
+    rarity: 'uncommon',
+    description: 'Immune to lava, acid & burns 5m',
+    maxUses: 1,
+    iconKey: 'item_firebreathing',
+    price: 20,
+  },
   everheart_elixir: {
     id: 'everheart_elixir',
     name: 'Everheart Elixir',
@@ -370,6 +379,7 @@ export const STATUS_EFFECTS: Record<StatusEffectId, StatusEffectMeta> = {
   starward: { id: 'starward', label: 'Starward', isPositive: true, color: 0x6ef3ff },
   vitality: { id: 'vitality', label: 'Vitality', isPositive: true, color: 0xff75c3 },
   giant: { id: 'giant', label: 'Giant', isPositive: true, color: 0xff9f1c },
+  fireproof: { id: 'fireproof', label: 'Fireproof', isPositive: true, color: 0xff7a1a },
   burning: { id: 'burning', label: 'Burning', isPositive: false, color: 0xff6b35 },
   acid_burning: { id: 'acid_burning', label: 'Acid Burn', isPositive: false, color: 0x9ef01a },
   poisoned: { id: 'poisoned', label: 'Poisoned', isPositive: false, color: 0x9ef01a },

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { addPixelText } from '../assets/PixelFont';
 import { SoundSystem } from '../audio/SoundSystem';
+import { BIOMES } from '../data/biomes';
 import { BOSSES, ENEMIES } from '../data/enemies';
 import { applyRarityTextStyle, ARTIFACTS, CONSUMABLES, RARITY_ORDER, stopRarityGlow } from '../data/items';
 import { WEAPONS } from '../data/weapons';
@@ -237,6 +238,16 @@ export class JournalScene extends Phaser.Scene {
         rarity: a.rarity,
       }));
       all = [...weaponEntries, ...consumableEntries, ...artifactEntries];
+    }
+
+    if (cat === 'enemies') {
+      const firstLevel = (id: string): number => {
+        const b = BIOMES.find((bi) => bi.enemyPool.includes(id) || bi.elitePool.includes(id));
+        return b ? b.level : 99;
+      };
+      return all.sort(
+        (a, b) => firstLevel(a.id) - firstLevel(b.id) || ENEMIES[a.id].hp - ENEMIES[b.id].hp
+      );
     }
 
     // Encountered entries first, then unencountered entries.

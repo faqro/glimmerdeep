@@ -345,6 +345,7 @@ const SIMPLE_ITEM_FX = new Set([
   'moonmilk',
   'starlight_brew',
   'starlight_flask',
+  'firebreathing',
   'everheart_elixir',
   'titan_shroom',
   'lucky_backpack',
@@ -4505,6 +4506,10 @@ export class GameScene extends Phaser.Scene {
         SoundSystem.playHeal();
         burst(x, y, 0xffe066, 14);
         return true;
+      case 'firebreathing':
+        SoundSystem.playHeal();
+        burst(x, y, 0xff7a1a, 12);
+        return true;
       case 'everheart_elixir':
         SoundSystem.playHeal();
         burst(x, y, 0xff75c3, 12);
@@ -4828,6 +4833,11 @@ export class GameScene extends Phaser.Scene {
       SoundSystem.playHeal();
       this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0xffe066, 14);
       this.ui.showToast('Full Heal + 15s Starward!', '#ffe066');
+    } else if (item.id === 'firebreathing') {
+      StatusEffectManager.addEffect(this.playerState.statusEffects, 'fireproof', 300000);
+      SoundSystem.playHeal();
+      this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0xff7a1a, 12);
+      this.ui.showToast('Fireproof: immune to lava & acid (5m)!', '#ff7a1a');
     } else if (item.id === 'everheart_elixir') {
       if (!StatusEffectManager.has(this.playerState.statusEffects, 'vitality')) {
         this.playerState.maxHp += 4;
@@ -13549,7 +13559,7 @@ export class GameScene extends Phaser.Scene {
             } else {
               StatusEffectManager.addEffect(lp.state.statusEffects, burnId, 3000);
             }
-            if (shouldDmg) {
+            if (shouldDmg && !StatusEffectManager.has(lp.state.statusEffects, 'fireproof')) {
               anyHit = true;
               this.withLocalPlayer(lp, () => this.damagePlayer(1));
             }
@@ -13571,7 +13581,7 @@ export class GameScene extends Phaser.Scene {
         } else {
           StatusEffectManager.addEffect(this.playerState.statusEffects, burnId, 3000);
         }
-        if (shouldDmg) {
+        if (shouldDmg && !StatusEffectManager.has(this.playerState.statusEffects, 'fireproof')) {
           anyHit = true;
           this.damagePlayer(1);
         }
@@ -14604,11 +14614,11 @@ export class GameScene extends Phaser.Scene {
         this.acidRainDmgTimerMs = 7000;
         if (localCoopSession.active) {
           for (const lp of this.localPlayers) {
-            if (!lp.state.downed) {
+            if (!lp.state.downed && !StatusEffectManager.has(lp.state.statusEffects, 'fireproof')) {
               this.withLocalPlayer(lp, () => this.damagePlayer(1));
             }
           }
-        } else if (!this.playerState.downed) {
+        } else if (!this.playerState.downed && !StatusEffectManager.has(this.playerState.statusEffects, 'fireproof')) {
           this.damagePlayer(1);
         }
       }

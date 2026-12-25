@@ -128,6 +128,7 @@ export type StatusEffectId =
   | 'starward'
   | 'vitality'
   | 'giant'
+  | 'fireproof'
   | 'burning'
   | 'acid_burning'
   | 'poisoned'
