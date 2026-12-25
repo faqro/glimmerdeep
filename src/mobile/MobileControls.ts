@@ -169,6 +169,8 @@ export function initMobileControls(root: HTMLElement): void {
     btnEl.addEventListener('pointerup', release);
     btnEl.addEventListener('pointercancel', release);
     btnEl.addEventListener('pointerleave', release);
+    // Keep taps on floating overlay buttons from also reaching Phaser's window touchstart listener.
+    btnEl.addEventListener('touchstart', (ev) => ev.stopPropagation(), { passive: true });
   });
 
   // Wire inventory slot taps
@@ -179,6 +181,7 @@ export function initMobileControls(root: HTMLElement): void {
       ev.preventDefault();
       mobileInput.selectSlot(idx);
     });
+    slotEl.addEventListener('touchstart', (ev) => ev.stopPropagation(), { passive: true });
   });
 
   const mapBtn = root.querySelector<HTMLButtonElement>('[data-btn="tab"]');

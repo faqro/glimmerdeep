@@ -426,8 +426,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     behavior: 'chase',
     spriteKey: 'enemy_eldritch_spawn',
     attackCooldownMs: 1400,
-    shardDrop: 2,
-    heartDropChance: 0.3,
+    shardDrop: 0,
+    heartDropChance: 0.15,
   },
 };
 

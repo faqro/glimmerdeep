@@ -59,6 +59,15 @@ class SoundSystemImpl {
   private activeTrack: MusicTrack = 'menu';
   private bgmStarted = false;
   private unlockListenerBound = false;
+  private readonly handleUnlockGesture = (): void => {
+    this.playActiveTrack();
+  };
+  private canPlayRetryAudio: HTMLAudioElement | null = null;
+  private readonly handleCanPlayRetry = (): void => {
+    if (this.canPlayRetryAudio === this.tracks[this.activeTrack] && this.bgmStarted) {
+      this.playActiveTrack();
+    }
+  };
   private laughLoopActive = false;
   private laughAudio: HTMLAudioElement | null = null;
   private laughTimer: number | null = null;
@@ -129,6 +138,7 @@ class SoundSystemImpl {
     if (existing) return existing;
 
     const audio = new Audio(TRACK_URLS[track]);
+    audio.preload = 'auto';
     audio.loop = true;
     audio.volume = 0.175 * (settingsSystem.current.musicVolume / 100);
     audio.muted = this._muted;
@@ -141,27 +151,40 @@ class SoundSystemImpl {
     return audio;
   }
 
+  private clearCanPlayRetry(): void {
+    if (this.canPlayRetryAudio) {
+      this.canPlayRetryAudio.removeEventListener('canplay', this.handleCanPlayRetry);
+      this.canPlayRetryAudio = null;
+    }
+  }
+
   private playActiveTrack(): void {
-    const target = this.getOrCreateTrack(this.activeTrack);
+    const targetTrack = this.activeTrack;
+    const target = this.getOrCreateTrack(targetTrack);
+    if (!target) return;
 
-    const tryPlay = () => {
-      const current = this.getOrCreateTrack(this.activeTrack);
-      current.play().then(() => {
-        if (this.unlockListenerBound) {
-          window.removeEventListener('pointerdown', tryPlay);
-          window.removeEventListener('keydown', tryPlay);
-          this.unlockListenerBound = false;
-        }
-      }).catch(() => {
-        if (!this.unlockListenerBound) {
-          this.unlockListenerBound = true;
-          window.addEventListener('pointerdown', tryPlay);
-          window.addEventListener('keydown', tryPlay);
-        }
-      });
-    };
-
-    if (target) tryPlay();
+    this.clearCanPlayRetry();
+    target.play().then(() => {
+      if (this.activeTrack !== targetTrack) return;
+      this.clearCanPlayRetry();
+      if (this.unlockListenerBound) {
+        window.removeEventListener('pointerdown', this.handleUnlockGesture);
+        window.removeEventListener('keydown', this.handleUnlockGesture);
+        this.unlockListenerBound = false;
+      }
+    }).catch(() => {
+      if (this.activeTrack !== targetTrack) return;
+      if (target.readyState < 3 && this.canPlayRetryAudio !== target) {
+        this.clearCanPlayRetry();
+        this.canPlayRetryAudio = target;
+        target.addEventListener('canplay', this.handleCanPlayRetry, { once: true });
+      }
+      if (!this.unlockListenerBound) {
+        this.unlockListenerBound = true;
+        window.addEventListener('pointerdown', this.handleUnlockGesture);
+        window.addEventListener('keydown', this.handleUnlockGesture);
+      }
+    });
   }
 
   startMusic(): void {
@@ -174,7 +197,10 @@ class SoundSystemImpl {
 
   setMusicTrack(track: MusicTrack): void {
     if (typeof window === 'undefined') return;
-    if (this.activeTrack === track && this.bgmStarted) return;
+    if (this.activeTrack === track && this.bgmStarted) {
+      if (this.tracks[track]?.paused) this.playActiveTrack();
+      return;
+    }
     const prevTrack = this.activeTrack;
     this.activeTrack = track;
 
@@ -187,7 +213,7 @@ class SoundSystemImpl {
       this.tracks[prevTrack]?.pause();
     }
     const nextAudio = this.getOrCreateTrack(track);
-    if (track === 'boss' || track === 'nyar_boss' || track === 'credits') {
+    if ((track === 'boss' || track === 'nyar_boss' || track === 'credits') && nextAudio.readyState > 0) {
       nextAudio.currentTime = 0;
     }
 

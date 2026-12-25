@@ -19,7 +19,7 @@ import { isAdDueAfterNextGame } from '../kaios/KaiOsProgress';
 import { getControlActionText } from '../systems/ControlHints';
 import { DungeonGenerator, GeneratedFloor } from '../systems/DungeonGenerator';
 import { inputSystem, localCoopSession } from '../systems/InputSystem';
-import { addItemToSlots, consumeUse, createItemInstance, hasArtifact, rollBossCombatItemId, rollBossSupplyItemId, rollRandomItemId, rollSecretChestItemId } from '../systems/InventorySystem';
+import { addItemToSlots, consumeUse, createItemInstance, hasArtifact, rollBossCombatItemId, rollBossSupplyItemId, rollRandomItemId, rollSecretChestItemId, scaleShardAmount, SHARD_YIELD_DIVISOR } from '../systems/InventorySystem';
 import { JournalSystem } from '../systems/JournalSystem';
 import {
   net,
@@ -43,7 +43,7 @@ import {
   RoomData,
   StatusEffectId,
 } from '../types/game';
-import { SeededRandom, getDailySeed } from '../utils/SeededGenerator';
+import { SeededRandom, getDailyDateNum, getDailySeed, getSeedForDate } from '../utils/SeededGenerator';
 import { UIScene } from './UIScene';
 import { CapeSystem } from '../systems/CapeSystem';
 import { FlameSystem } from '../systems/FlameSystem';
@@ -358,6 +358,7 @@ const SIMPLE_ITEM_FX = new Set([
 export class GameScene extends Phaser.Scene {
   private levelIndex = 0;
   private floorSeed = 123456;
+  private runDateNum = 0;
   private floor!: GeneratedFloor;
   private currentRoom!: RoomData;
   private pendingInitialSpawn = false;
@@ -479,7 +480,6 @@ export class GameScene extends Phaser.Scene {
   private nyarArmState: 'idle' | 'extending' | 'holding' | 'recoiling' = 'idle';
   private nyarArmAngle = 0;
   private nyarArmLength = 0;
-  private nyarArmMaxLength = 126;
   private nyarArmCooldownMs = 2600;
   private nyarGrabbedMs = 0;
   private nyarThrowMs = 0;
@@ -546,6 +546,9 @@ export class GameScene extends Phaser.Scene {
   private ui!: UIScene;
   private attackCooldownMs = 0;
   private bufferedMouseAttackMs = 0;
+  // Set while a mouse button that was down during an overlay must be released before it can attack
+  private mouseAttackBlockedUntilRelease = false;
+  private overlayWasOpen = false;
   // Pocket Watch: while above 0, enemies, bosses and all projectiles run at quarter speed
   private timeWarpMs = 0;
   private timeWarpVignette?: Phaser.GameObjects.Image;
@@ -668,6 +671,7 @@ export class GameScene extends Phaser.Scene {
     carryLocalPlayers?: PlayerStateSnapshot[];
     carrySkeletons?: CarriedSkeletonState[];
     carryRunStartMs?: number;
+    carryRunDateNum?: number;
     carryRunFlags?: RunAchievementFlags;
     carryUsedCheats?: boolean;
     carryRoomsCleared?: number;
@@ -677,7 +681,9 @@ export class GameScene extends Phaser.Scene {
     tutorialReturnToMenu?: boolean;
   }): void {
     this.levelIndex = data.levelIndex ?? 0;
-    this.floorSeed = data.floorSeed ?? getDailySeed(this.levelIndex);
+    this.runDateNum =
+      data.carryRunDateNum ?? (data.resetRun || !this.runDateNum ? getDailyDateNum() : this.runDateNum);
+    this.floorSeed = data.floorSeed ?? getSeedForDate(this.runDateNum, this.levelIndex);
     if (data.resetRun || !data.carryPlayer) resetEnemyDamageStats();
     this.soloRunScoreSubmitted = false;
       data.resetRun || !data.carryPlayer ? 0 : (data.carryRoomsCleared ?? 0);
@@ -1281,7 +1287,15 @@ export class GameScene extends Phaser.Scene {
     this.input.mouse?.disableContextMenu();
     // Registered regardless of mode: the floating touch overlay can appear or vanish mid-game.
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      if (isMobileMode() || this.paused || this.ui.isOverlayOpen()) return;
+      if (isMobileMode() || this.paused) return;
+      if (this.ui.isOverlayOpen() || this.ui.wasOverlayClosedRecently()) {
+        // UIScene handles the same click first, so a click on an overlay's Close button has already closed the overlay here.
+        // Ignore this click, and keep the mouse button ignored until it is released, so it cannot also use the held item.
+        this.mouseAttackBlockedUntilRelease = true;
+        this.bufferedMouseAttackMs = 0;
+        return;
+      }
+      this.mouseAttackBlockedUntilRelease = false;
       runForKeyboardPlayer(() => {
         if (pointer.rightButtonDown()) {
           this.handleSecondaryAction();
@@ -1591,18 +1605,24 @@ export class GameScene extends Phaser.Scene {
               re.hp = 0;
               re.alive = false;
               const def = ENEMIES[re.defId];
+              const baseShard = def?.shardDrop ?? 2;
               const bonusShard = this.floor.modifier === 'greedy_shadows' ? 1 : 0;
-              targetRoom.loot.push({
-                uid: `sh_${Date.now()}_${Math.random()}`,
-                kind: 'shard',
-                x: re.x,
-                y: re.y,
-                amount: (def?.shardDrop ?? 2) + bonusShard,
-                collected: false,
-              });
+              const shardAmount = baseShard > 0 ? scaleShardAmount(baseShard + bonusShard) : 0;
+              if (shardAmount > 0) {
+                targetRoom.loot.push({
+                  uid: `sh_${Date.now()}_${Math.random()}`,
+                  kind: 'shard',
+                  x: re.x,
+                  y: re.y,
+                  amount: shardAmount,
+                  collected: false,
+                });
+              }
               if (targetRoom.enemies.every((e) => !e.alive)) {
                 targetRoom.cleared = true;
-                targetRoom.doorsLocked = false;
+                if (!(this.levelIndex === 6 && targetRoom.type === 'boss')) {
+                  targetRoom.doorsLocked = false;
+                }
               }
             }
           }
@@ -1634,6 +1654,8 @@ export class GameScene extends Phaser.Scene {
         }
       } else if (ev.kind === 'game_over') {
         if (ev.itemId === 'credits') {
+          net.onWorldSync = undefined;
+          net.onRoomSync = undefined;
           SoundSystem.stopBossEvilLaughLoop();
           this.scene.stop('UIScene');
           this.scene.start('CreditsScene');
@@ -1730,12 +1752,13 @@ export class GameScene extends Phaser.Scene {
         const isSelfAuthorityInRoom = r.gx === this.currentRoom.gx && r.gy === this.currentRoom.gy && this.isRoomAuthority();
         const prevLocked = r.doorsLocked;
         const prevSecret = r.secretRevealed;
+        const prevBoss = r.bossDefeated;
         r.visited = r.visited || rs.visited;
         r.secretRevealed = rs.secretRevealed;
         r.puzzleSolved = rs.puzzleSolved;
         if (!isSelfAuthorityInRoom) {
           r.cleared = rs.cleared;
-          r.doorsLocked = rs.doorsLocked;
+          r.doorsLocked = this.levelIndex === 6 && r.type === 'boss' ? true : rs.doorsLocked;
           r.bossDefeated = rs.bossDefeated;
         }
         if (rs.puzzleMirrors && r.puzzleBeam) {
@@ -1837,8 +1860,12 @@ export class GameScene extends Phaser.Scene {
           }
 
           if (r.type === 'boss' && r.bossDefeated) {
+            if (this.levelIndex === 6) {
+              this.despawnFinalBossRoomEnemies(r);
+            }
             this.spawnExitPortal();
             if (r.gx === this.currentRoom.gx && r.gy === this.currentRoom.gy) {
+              if (!prevBoss) SoundSystem.playBossDead();
               SoundSystem.stopBossEvilLaughLoop();
               SoundSystem.setMusicTrack(this.getNormalMusicTrack());
             }
@@ -1865,8 +1892,9 @@ export class GameScene extends Phaser.Scene {
       if (inThisRoom && this.isRoomAuthority()) return;
 
       const prevLocked = r.doorsLocked;
+      const prevBoss = r.bossDefeated;
       r.cleared = sync.cleared;
-      r.doorsLocked = sync.doorsLocked;
+      r.doorsLocked = this.levelIndex === 6 && r.type === 'boss' ? true : sync.doorsLocked;
       if (sync.bossDefeated !== undefined) r.bossDefeated = sync.bossDefeated;
       this.syncAnvilDoors();
 
@@ -1893,7 +1921,11 @@ export class GameScene extends Phaser.Scene {
         this.applyNetBossFx(sync.fx);
 
         if (r.type === 'boss' && r.bossDefeated) {
+          if (this.levelIndex === 6) {
+            this.despawnFinalBossRoomEnemies(r);
+          }
           this.spawnExitPortal();
+          if (!prevBoss) SoundSystem.playBossDead();
           SoundSystem.stopBossEvilLaughLoop();
           SoundSystem.setMusicTrack(this.getNormalMusicTrack());
         } else if (
@@ -3023,6 +3055,10 @@ export class GameScene extends Phaser.Scene {
 
     // Boss Room
     if (room.type === 'boss') {
+      if (this.levelIndex === 6) {
+        // The final boss room seals permanently on entry, even after defeating the boss.
+        room.doorsLocked = true;
+      }
       if (!room.bossDefeated) {
         if (this.levelIndex === 6) {
           // Level 7 boss room starts eerily empty until the player steps inward
@@ -3555,10 +3591,12 @@ export class GameScene extends Phaser.Scene {
     }
     this.spawnParticles(cs.x, cs.y, 0xb08968, 5);
     const hasMothCrown = hasArtifact(this.playerState.inventory, 'moth_crown') !== -1;
+    // The tutorial teaches crate smashing for shards, so it keeps the old drop chance.
+    const crateShardChance = this.isTutorial ? 0.4 : 0.4 / SHARD_YIELD_DIVISOR;
     if (hasMothCrown && Math.random() < 0.25) {
       const uid = `cr_ht_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
       this.spawnRoomLoot(uid, 'heart', cs.x, cs.y);
-    } else if (Math.random() < 0.4) {
+    } else if (Math.random() < crateShardChance) {
       const uid = `cr_${Date.now()}_${Math.floor(Math.random() * 9999)}`;
       this.spawnRoomLoot(uid, 'shard', cs.x, cs.y, undefined, 1);
     }
@@ -4593,7 +4631,7 @@ export class GameScene extends Phaser.Scene {
           const ex = decoy.x;
           const ey = decoy.y;
           decoy.destroy();
-          this.triggerStarBomb(ex, ey, true);
+          this.triggerStarBomb(ex, ey, true, false);
         });
         return true;
       }
@@ -5332,7 +5370,8 @@ export class GameScene extends Phaser.Scene {
           const ex = decoy.x;
           const ey = decoy.y;
           decoy.destroy();
-          this.triggerStarBomb(ex, ey);
+          // The Decoy Plush blast hurts enemies and crates but must not open secret walls
+          this.triggerStarBomb(ex, ey, false, false);
         }
       });
     } else if (item.id === 'titan_shroom') {
@@ -5548,7 +5587,9 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  private triggerStarBomb(x: number, y: number, visualOnly = false): void {
+  // Shared blast for the Star Bomb and the Decoy Plush. A Decoy Plush blast passes opensSecretWalls = false,
+  // so it damages enemies and crates but never opens a cracked secret wall.
+  private triggerStarBomb(x: number, y: number, visualOnly = false, opensSecretWalls = true): void {
     SoundSystem.playExplosion();
     this.cameras.main.shake(180, 0.014);
 
@@ -5613,9 +5654,9 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // Reveal adjacent secret walls if near them
-    const opened = this.tryOpenAdjacentSecretWall(x, y);
-    if (!opened && this.isTutorial && this.currentRoom?.tutorialStep === 7 && !this.currentRoom.secretRevealed) {
+    // Reveal adjacent secret walls if near them (Star Bomb only)
+    const opened = opensSecretWalls ? this.tryOpenAdjacentSecretWall(x, y) : false;
+    if (opensSecretWalls && !opened && this.isTutorial && this.currentRoom?.tutorialStep === 7 && !this.currentRoom.secretRevealed) {
       const hasBomb = this.playerState.inventory.some((it) => it?.id === 'star_bomb');
       if (!hasBomb) {
         const freeBomb = createItemInstance('star_bomb');
@@ -6742,14 +6783,8 @@ export class GameScene extends Phaser.Scene {
         this.nyarBeamState = 'idle';
         this.nyarGrabbedMs = 0;
         this.nyarThrowMs = 0;
-        // Clear remaining chaos spawns on boss defeat
-        for (const minion of [...this.activeEnemies]) {
-          if (minion !== enemy && minion.sprite.active) {
-            this.spawnParticles(minion.sprite.x, minion.sprite.y, 0xff8c1a, 5);
-            minion.sprite.destroy();
-          }
-        }
-        this.activeEnemies = [];
+        // Clear remaining enemies in the final boss room on boss defeat
+        this.despawnFinalBossRoomEnemies(this.currentRoom, enemy);
         this.recordNyarVictory();
         this.ui.showToast(
           `A vessel shatters... and yet, ${this.playerState.name}, I am still behind your eyes.`,
@@ -6758,7 +6793,7 @@ export class GameScene extends Phaser.Scene {
       }
       this.currentRoom.bossDefeated = true;
       this.currentRoom.cleared = true;
-      this.currentRoom.doorsLocked = false;
+      this.currentRoom.doorsLocked = this.levelIndex === 6;
       if (this.syncAnvilDoors()) {
         this.ui.showToast('Stone grinds somewhere on the floor...', '#9ca3af');
       }
@@ -6767,7 +6802,7 @@ export class GameScene extends Phaser.Scene {
       SoundSystem.stopBossEvilLaughLoop();
       SoundSystem.setMusicTrack(this.getNormalMusicTrack());
       this.spawnExitPortal();
-      this.spawnRoomLoot(`boss_sh_${Date.now()}`, 'shard', ex - 16, ey, undefined, 12);
+      this.spawnRoomLoot(`boss_sh_${Date.now()}`, 'shard', ex - 16, ey, undefined, scaleShardAmount(12));
       this.spawnRoomLoot(`boss_itm_${Date.now()}`, 'item', ex + 16, ey, rollRandomItemId(new SeededRandom(Date.now())));
       this.triggerStarseed();
       this.reviveLongestDownedOnBossDefeat();
@@ -6775,8 +6810,12 @@ export class GameScene extends Phaser.Scene {
     }
 
     const def = ENEMIES[enemy.defId];
+    const baseShard = def?.shardDrop ?? 2;
     const bonusShard = this.floor.modifier === 'greedy_shadows' ? 1 : 0;
-    this.spawnRoomLoot(`sh_${Date.now()}_${Math.random()}`, 'shard', ex, ey, undefined, (def?.shardDrop ?? 2) + bonusShard);
+    const shardAmount = baseShard > 0 ? scaleShardAmount(baseShard + bonusShard) : 0;
+    if (shardAmount > 0) {
+      this.spawnRoomLoot(`sh_${Date.now()}_${Math.random()}`, 'shard', ex, ey, undefined, shardAmount);
+    }
     if (Math.random() < (def?.heartDropChance ?? 0.18)) {
       this.spawnRoomLoot(`ht_${Date.now()}_${Math.random()}`, 'heart', ex + 8, ey);
     }
@@ -6802,7 +6841,7 @@ export class GameScene extends Phaser.Scene {
 
   private onRoomCleared(): void {
     this.currentRoom.cleared = true;
-    this.currentRoom.doorsLocked = false;
+    this.currentRoom.doorsLocked = this.levelIndex === 6 && this.currentRoom.type === 'boss';
     this.updateDoorVisuals();
     SoundSystem.playUnlock();
 
@@ -6818,10 +6857,11 @@ export class GameScene extends Phaser.Scene {
 
     const acornIdx = hasArtifact(this.playerState.inventory, 'lucky_acorn');
     if (acornIdx !== -1) {
-      this.playerState.shards += 3;
-      this.totalShardsCollected += 3;
+      const acornShards = scaleShardAmount(3);
+      this.playerState.shards += acornShards;
+      this.totalShardsCollected += acornShards;
       consumeUse(this.playerState.inventory, acornIdx, 1);
-      this.ui.showToast('Lucky Acorn: +3 Shards!', '#ffe066');
+      this.ui.showToast(`Lucky Acorn: +${acornShards} Shard${acornShards === 1 ? '' : 's'}!`, '#ffe066');
     }
     const crownIdx = hasArtifact(this.playerState.inventory, 'moth_crown');
     if (crownIdx !== -1) {
@@ -6856,7 +6896,7 @@ export class GameScene extends Phaser.Scene {
           if (l.bonusItemId) {
             this.spawnRoomLoot(`ch_itm2_${Date.now()}`, 'item', l.sprite.x + 14, l.sprite.y + 10, l.bonusItemId);
           }
-          const extra = this.floor.modifier === 'starfall' ? 6 : 3;
+          const extra = scaleShardAmount(this.floor.modifier === 'starfall' ? 6 : 3);
           this.spawnRoomLoot(`ch_sh_${Date.now()}`, 'shard', l.sprite.x - 14, l.sprite.y + 8, undefined, extra);
           return;
         }
@@ -7356,8 +7396,9 @@ export class GameScene extends Phaser.Scene {
       this.ui.showToast('Sacrificed 2 HP for an item!', '#ff75c3');
     } else {
       const biome = BIOMES[Math.min(this.levelIndex, BIOMES.length - 1)];
-      this.playerState.shards += 4;
-      this.totalShardsCollected += 4;
+      const loreShards = scaleShardAmount(4);
+      this.playerState.shards += loreShards;
+      this.totalShardsCollected += loreShards;
       SoundSystem.playPickup();
       this.ui.showToast(biome.loreSnippet, '#b8a1ff');
     }
@@ -7477,6 +7518,8 @@ export class GameScene extends Phaser.Scene {
           itemId: 'credits',
         });
       }
+      net.onWorldSync = undefined;
+      net.onRoomSync = undefined;
       SoundSystem.stopBossEvilLaughLoop();
       this.scene.stop('UIScene');
       this.scene.start('CreditsScene');
@@ -7484,7 +7527,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     const nextLevel = this.levelIndex + 1;
-    const nextSeed = getDailySeed(nextLevel);
+    const nextSeed = getSeedForDate(this.runDateNum, nextLevel);
     if (net.mode === 'host') {
       net.broadcastStart(nextSeed, nextLevel);
     }
@@ -7495,6 +7538,7 @@ export class GameScene extends Phaser.Scene {
       carryLocalPlayers: localCoopSession.active ? this.localPlayers.map((lp) => lp.state) : undefined,
       carrySkeletons: this.getCarriedSkeletons(),
       carryRunStartMs: this.runStartMs,
+      carryRunDateNum: this.runDateNum,
       carryRunFlags: this.runFlags,
       carryUsedCheats: this.usedCheatsInRun,
       carryRoomsCleared: this.previousFloorsRoomsCleared + this.countFloorClearedRooms(),
@@ -7631,7 +7675,7 @@ export class GameScene extends Phaser.Scene {
     if (this.playerState.name === 'ADMIN' || net.localName === 'ADMIN') return;
     const chargeBlocks = this.dodgeMs > 0 && !(fromProjectile && this.lanceChargeMs > 0);
     if (this.invulnMs > 0 || this.roomEntryGraceMs > 0 || chargeBlocks || this.playerState.downed) return;
-    if (!fromBurn && StatusEffectManager.has(this.playerState.statusEffects, 'giant')) return;
+    if (!fromBurn && sourceDefId !== 'nyarlathotep' && StatusEffectManager.has(this.playerState.statusEffects, 'giant')) return;
 
     const coreIdx = hasArtifact(this.playerState.inventory, 'everheart_core');
     if (coreIdx !== -1) {
@@ -8114,6 +8158,7 @@ export class GameScene extends Phaser.Scene {
     phoneControllerHost.uiForwardPause = false;
     mobileInput.gameplayActive =
       !this.paused && !this.transitioningLevel && !this.ui.isOverlayOpen() && !this.ui.isChatOpen();
+    this.updateOverlayMouseBlock();
 
     if (localCoopSession.active && this.localPlayers.length > 0) {
       this.reassignDisconnectedGamepads();
@@ -8176,7 +8221,7 @@ export class GameScene extends Phaser.Scene {
       let anyFlameActive = false;
       for (const lp of this.localPlayers) {
         this.withLocalPlayer(lp, () => {
-          if (!this.ui.isOverlayOpen() && !this.ui.wasShopClosedRecently() && !this.playerState.downed && lp.inputType === 'gamepad') {
+          if (!this.ui.isOverlayOpen() && !this.ui.wasOverlayClosedRecently() && !this.playerState.downed && lp.inputType === 'gamepad') {
             if (inputSystem.consumePadAction(lp.padIndex, 'prevSlot')) {
               this.playerState.activeSlot = (this.playerState.activeSlot + 2) % 3;
             }
@@ -8192,7 +8237,7 @@ export class GameScene extends Phaser.Scene {
             if (inputSystem.consumePadAction(lp.padIndex, 'secondary')) {
               this.handleSecondaryAction();
             }
-          } else if (!this.ui.isOverlayOpen() && !this.ui.wasShopClosedRecently() && !this.playerState.downed && lp.inputType === 'phone' && lp.phonePeerId) {
+          } else if (!this.ui.isOverlayOpen() && !this.ui.wasOverlayClosedRecently() && !this.playerState.downed && lp.inputType === 'phone' && lp.phonePeerId) {
             const slotIdx = phoneControllerHost.consumeSelectSlot(lp.phonePeerId);
             if (slotIdx !== null && slotIdx >= 0 && slotIdx < 3 && this.playerState.activeSlot !== slotIdx) {
               this.playerState.activeSlot = slotIdx;
@@ -8260,7 +8305,7 @@ export class GameScene extends Phaser.Scene {
         }
       }
     } else {
-      if (!this.ui.isOverlayOpen() && !this.ui.wasShopClosedRecently() && !this.ui.isChatOpen() && !this.playerState.downed) {
+      if (!this.ui.isOverlayOpen() && !this.ui.wasOverlayClosedRecently() && !this.ui.isChatOpen() && !this.playerState.downed) {
         if (inputSystem.consumeAction('prevSlot')) {
           this.playerState.activeSlot = (this.playerState.activeSlot + 2) % 3;
         }
@@ -8549,15 +8594,106 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // Runs every frame (also while paused) before any attack logic. A mouse button that is down while the shop, map or pause
+  // overlay is open stays ignored until it is released, so the click on a Close button cannot use the held item.
+  private updateOverlayMouseBlock(): void {
+    const ptr = this.input.activePointer;
+    const overlayOpen = this.ui.isOverlayOpen();
+    const wasOpen = this.overlayWasOpen;
+    const buttonDown = ptr.leftButtonDown() || ptr.rightButtonDown();
+    if (!buttonDown) {
+      this.mouseAttackBlockedUntilRelease = false;
+    } else if (overlayOpen || wasOpen) {
+      this.mouseAttackBlockedUntilRelease = true;
+    }
+    if (overlayOpen || wasOpen) {
+      this.bufferedMouseAttackMs = 0;
+    }
+    this.overlayWasOpen = overlayOpen;
+  }
+
+  // Keeps grabbed/thrown players inside the room and outside walls and pillars.
+  private clampSafeGrabPos(x: number, y: number, fallbackX: number, fallbackY: number): { x: number; y: number } {
+    const maxX = Math.max(22, this.roomWidthPx - 22);
+    const maxY = Math.max(22, this.roomHeightPx - 22);
+    const tx = Phaser.Math.Clamp(x, 22, maxX);
+    const ty = Phaser.Math.Clamp(y, 22, maxY);
+    if (!this.isPointInSolidWall(tx, ty)) return { x: tx, y: ty };
+    const fx = Phaser.Math.Clamp(fallbackX, 22, maxX);
+    const fy = Phaser.Math.Clamp(fallbackY, 22, maxY);
+    if (!this.isPointInSolidWall(fx, fy)) return { x: fx, y: fy };
+    for (let rad = 4; rad <= 40; rad += 4) {
+      for (let k = 0; k < 8; k++) {
+        const a = (Math.PI * 2 * k) / 8;
+        const cx = Phaser.Math.Clamp(tx + Math.cos(a) * rad, 22, maxX);
+        const cy = Phaser.Math.Clamp(ty + Math.sin(a) * rad, 22, maxY);
+        if (!this.isPointInSolidWall(cx, cy)) return { x: cx, y: cy };
+      }
+    }
+    return { x: fx, y: fy };
+  }
+
+  private despawnFinalBossRoomEnemies(room: RoomData, defeatedBoss?: ActiveEnemy): void {
+    for (const re of room.enemies) {
+      re.alive = false;
+      re.hp = 0;
+    }
+    if (this.currentRoom === room) {
+      for (const minion of [...this.activeEnemies]) {
+        if (minion !== defeatedBoss && minion.sprite.active) {
+          this.spawnParticles(minion.sprite.x, minion.sprite.y, 0xff8c1a, 5);
+          minion.sprite.destroy();
+        }
+      }
+      this.activeEnemies = [];
+    }
+  }
+
   private isMouseHoldAttackActive(): boolean {
     return (
       settingsSystem.current.holdToAttack &&
       !isMobileMode() &&
       !this.ui.isOverlayOpen() &&
-      !this.ui.wasShopClosedRecently() &&
-      this.input.activePointer.leftButtonDown() &&
+      this.isMouseAttackHeld() &&
       !this.input.activePointer.wasTouch
     );
+  }
+
+  // True while the attack mouse button is held, unless that press started while an overlay was open.
+  private isMouseAttackHeld(): boolean {
+    return this.input.activePointer.leftButtonDown() && !this.mouseAttackBlockedUntilRelease;
+  }
+
+  // Keep hold-to-attack working while grabbed/thrown by Nyarlathotep (clicking already works via pointerdown).
+  private tryHoldAttackWhileLocked(): void {
+    if (this.respawnAnimMs > 0 || this.ui?.isChatOpen() || this.ui?.isOverlayOpen()) return;
+    if (this.activeLocalActor) {
+      if (this.activeLocalActor.inputType === 'keyboard') {
+        if (this.isMouseHoldAttackActive()) {
+          this.handlePrimaryAttack();
+        }
+      } else if (this.activeLocalActor.inputType === 'phone' && this.activeLocalActor.phonePeerId) {
+        const peerId = this.activeLocalActor.phonePeerId;
+        if (phoneControllerHost.consumeAttack(peerId) || phoneControllerHost.isDpadActive(peerId)) {
+          this.handlePrimaryAttack();
+        }
+      } else {
+        const padIdx = this.activeLocalActor.padIndex;
+        if (inputSystem.consumePadAction(padIdx, 'attack') || inputSystem.isPadActionHeld(padIdx, 'attack')) {
+          this.handlePrimaryAttack();
+        }
+      }
+      return;
+    }
+    if (inputSystem.consumeAction('attack') || inputSystem.isActionHeld('attack')) {
+      this.handlePrimaryAttack();
+    }
+    if (inputSystem.controlType === 'keyboard' && this.isMouseHoldAttackActive()) {
+      this.handlePrimaryAttack();
+    }
+    if (isMobileMode() && (mobileInput.consumeAttack() || mobileInput.isDpadAttackActive())) {
+      this.handlePrimaryAttack();
+    }
   }
 
   private updatePlayerMovement(time: number, delta: number): void {
@@ -8595,26 +8731,39 @@ export class GameScene extends Phaser.Scene {
       if (boss) {
         const tipX = boss.sprite.x + Math.cos(this.nyarArmAngle) * this.nyarArmLength;
         const tipY = boss.sprite.y + Math.sin(this.nyarArmAngle) * this.nyarArmLength;
-        this.playerSprite.setPosition(
-          Phaser.Math.Clamp(tipX, 22, this.roomWidthPx - 22),
-          Phaser.Math.Clamp(tipY, 22, this.roomHeightPx - 22)
-        );
+        const safe = this.clampSafeGrabPos(tipX, tipY, this.playerSprite.x, this.playerSprite.y);
+        this.playerSprite.setPosition(safe.x, safe.y);
       }
       this.playerSprite.setVelocity(0, 0);
       this.playerState.x = this.playerSprite.x;
       this.playerState.y = this.playerSprite.y;
       this.playerState.vx = 0;
       this.playerState.vy = 0;
+      this.tryHoldAttackWhileLocked();
       return;
     }
 
     if (this.nyarThrowMs > 0) {
       this.nyarThrowMs = Math.max(0, this.nyarThrowMs - delta);
-      this.playerSprite.setVelocity(this.nyarThrowVx, this.nyarThrowVy);
+      const maxX = Math.max(22, this.roomWidthPx - 22);
+      const maxY = Math.max(22, this.roomHeightPx - 22);
+      const cx = Phaser.Math.Clamp(this.playerSprite.x, 22, maxX);
+      const cy = Phaser.Math.Clamp(this.playerSprite.y, 22, maxY);
+      if (cx !== this.playerSprite.x || cy !== this.playerSprite.y || this.isPointInSolidWall(cx, cy)) {
+        const safe = this.clampSafeGrabPos(cx, cy, cx, cy);
+        this.playerSprite.setPosition(safe.x, safe.y);
+        this.playerSprite.setVelocity(0, 0);
+        this.nyarThrowMs = 0;
+        this.playerState.vx = 0;
+        this.playerState.vy = 0;
+      } else {
+        this.playerSprite.setVelocity(this.nyarThrowVx, this.nyarThrowVy);
+        this.playerState.vx = this.nyarThrowVx;
+        this.playerState.vy = this.nyarThrowVy;
+      }
       this.playerState.x = this.playerSprite.x;
       this.playerState.y = this.playerSprite.y;
-      this.playerState.vx = this.nyarThrowVx;
-      this.playerState.vy = this.nyarThrowVy;
+      this.tryHoldAttackWhileLocked();
       return;
     }
 
@@ -8655,7 +8804,7 @@ export class GameScene extends Phaser.Scene {
         if (!this.ui.isOverlayOpen() && (phoneControllerHost.consumeAttack(peerId) || phoneControllerHost.isDpadActive(peerId))) {
           this.handlePrimaryAttack();
         }
-        wantDodge = !this.ui.wasShopClosedRecently() && phoneControllerHost.consumeDodge(peerId);
+        wantDodge = !this.ui.wasOverlayClosedRecently() && phoneControllerHost.consumeDodge(peerId);
       } else {
         const padIdx = this.activeLocalActor.padIndex;
         const padMove = inputSystem.getPadMoveVector(padIdx);
@@ -8668,7 +8817,7 @@ export class GameScene extends Phaser.Scene {
         if (!this.ui.isOverlayOpen() && (inputSystem.consumePadAction(padIdx, 'attack') || inputSystem.isPadActionHeld(padIdx, 'attack'))) {
           this.handlePrimaryAttack();
         }
-        wantDodge = !this.ui.wasShopClosedRecently() && inputSystem.consumePadAction(padIdx, 'dodge');
+        wantDodge = !this.ui.wasOverlayClosedRecently() && inputSystem.consumePadAction(padIdx, 'dodge');
       }
     } else {
       if (this.keys.a.isDown || this.keys.left.isDown) dx -= 1;
@@ -8711,7 +8860,7 @@ export class GameScene extends Phaser.Scene {
       wantDodge =
         Phaser.Input.Keyboard.JustDown(this.keys.space) ||
         Phaser.Input.Keyboard.JustDown(this.keys.shift) ||
-        (!this.ui.wasShopClosedRecently() && inputSystem.consumeAction('dodge')) ||
+        (!this.ui.wasOverlayClosedRecently() && inputSystem.consumeAction('dodge')) ||
         (isMobileMode() && mobileInput.consumeDodge());
     }
 
@@ -9288,12 +9437,12 @@ export class GameScene extends Phaser.Scene {
         ? inputSystem.isPadActionHeld(this.activeLocalActor.padIndex, 'attack')
         : this.activeLocalActor.inputType === 'phone'
           ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
-          : this.input.activePointer.leftButtonDown()
+          : this.isMouseAttackHeld()
       : isMobileMode()
         ? mobileInput.dpadActive || (inputSystem.controlType === 'gamepad' && inputSystem.isActionHeld('attack'))
         : inputSystem.controlType === 'gamepad'
           ? inputSystem.isActionHeld('attack')
-          : this.input.activePointer.leftButtonDown();
+          : this.isMouseAttackHeld();
 
     if (!holdingShoot) {
       this.beamDamageTickMs = 0;
@@ -9599,12 +9748,12 @@ export class GameScene extends Phaser.Scene {
         ? inputSystem.isPadActionHeld(this.activeLocalActor.padIndex, 'attack')
         : this.activeLocalActor.inputType === 'phone'
           ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
-          : this.input.activePointer.leftButtonDown()
+          : this.isMouseAttackHeld()
       : isMobileMode()
         ? mobileInput.dpadActive || (inputSystem.controlType === 'gamepad' && inputSystem.isActionHeld('attack'))
         : inputSystem.controlType === 'gamepad'
           ? inputSystem.isActionHeld('attack')
-          : this.input.activePointer.leftButtonDown();
+          : this.isMouseAttackHeld();
     if (holdingShoot) {
       this.handlePrimaryAttack();
     }
@@ -9631,12 +9780,12 @@ export class GameScene extends Phaser.Scene {
         ? inputSystem.isPadActionHeld(this.activeLocalActor.padIndex, 'attack')
         : this.activeLocalActor.inputType === 'phone'
           ? Boolean(this.activeLocalActor.phonePeerId && phoneControllerHost.isDpadActive(this.activeLocalActor.phonePeerId))
-          : this.input.activePointer.leftButtonDown()
+          : this.isMouseAttackHeld()
       : isMobileMode()
         ? mobileInput.dpadActive || (inputSystem.controlType === 'gamepad' && inputSystem.isActionHeld('attack'))
         : inputSystem.controlType === 'gamepad'
           ? inputSystem.isActionHeld('attack')
-          : this.input.activePointer.leftButtonDown();
+          : this.isMouseAttackHeld();
 
     if (!holdingShoot) {
       this.flameDamageTickMs = 0;
@@ -10893,7 +11042,7 @@ export class GameScene extends Phaser.Scene {
         for (const lp of this.localPlayers) {
           if (lp.state.downed) continue;
           const lpDist = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, lp.sprite.x, lp.sprite.y);
-          if (lpDist < hitDist && !StatusEffectManager.has(lp.state.statusEffects, 'giant')) {
+          if (lpDist < hitDist && (e.defId === 'nyarlathotep' || !StatusEffectManager.has(lp.state.statusEffects, 'giant'))) {
             this.withLocalPlayer(lp, () => {
               if (e.defId === 'mycelium_mite' && this.invulnMs <= 0 && this.dodgeMs <= 0 && !this.playerState.downed) {
                 StatusEffectManager.addEffect(this.playerState.statusEffects, 'poisoned', 2500);
@@ -10905,7 +11054,7 @@ export class GameScene extends Phaser.Scene {
         }
       } else {
         const hostDist = Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, hostX, hostY);
-        if (hostDist < hitDist && !StatusEffectManager.has(this.playerState.statusEffects, 'giant')) {
+        if (hostDist < hitDist && (e.defId === 'nyarlathotep' || !StatusEffectManager.has(this.playerState.statusEffects, 'giant'))) {
           if (e.defId === 'mycelium_mite' && this.invulnMs <= 0 && this.dodgeMs <= 0 && !this.playerState.downed) {
             StatusEffectManager.addEffect(this.playerState.statusEffects, 'poisoned', 2500);
             this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0x9ef01a, 4);
@@ -11876,13 +12025,16 @@ export class GameScene extends Phaser.Scene {
       const tipY = by + Math.sin(this.nyarArmAngle) * this.nyarArmLength;
       if (
         !this.playerState.downed &&
-        !StatusEffectManager.has(this.playerState.statusEffects, 'giant') &&
         Phaser.Math.Distance.Between(tipX, tipY, this.playerSprite.x, this.playerSprite.y) < 15
       ) {
-        this.nyarArmState = 'holding';
-        this.nyarGrabbedMs = 1500;
-        this.damagePlayer(1);
-      } else if (this.nyarArmLength >= this.nyarArmMaxLength) {
+        if (StatusEffectManager.has(this.playerState.statusEffects, 'giant')) {
+          this.nyarArmState = 'recoiling';
+        } else {
+          this.nyarArmState = 'holding';
+          this.nyarGrabbedMs = 1500;
+        }
+        this.damagePlayer(1, false, false, 'nyarlathotep');
+      } else if (this.isPointInSolidWall(tipX, tipY)) {
         this.nyarArmState = 'recoiling';
       }
     } else if (this.nyarArmState === 'holding') {
@@ -11893,7 +12045,7 @@ export class GameScene extends Phaser.Scene {
         this.nyarThrowVx = Math.cos(throwA) * 230;
         this.nyarThrowVy = Math.sin(throwA) * 230;
         this.nyarThrowMs = giantReleased ? 0 : 360;
-        this.damagePlayer(2);
+        this.damagePlayer(2, false, false, 'nyarlathotep');
         this.cameras.main.shake(180, 0.012);
         this.nyarArmState = 'recoiling';
       }
@@ -12015,7 +12167,7 @@ export class GameScene extends Phaser.Scene {
                 SoundSystem.playSwing();
                 this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0x6ef3ff, 8);
               } else {
-                this.damagePlayer(2);
+                this.damagePlayer(2, false, false, 'nyarlathotep');
               }
             };
             if (hitTarget) {
@@ -12070,7 +12222,7 @@ export class GameScene extends Phaser.Scene {
             ease: 'Quad.easeOut',
             onComplete: () => {
               chunk.destroy();
-              if (!this.currentRoom || this.currentRoom.type !== 'boss') return;
+              if (!this.currentRoom || this.currentRoom.type !== 'boss' || this.currentRoom.bossDefeated) return;
               this.spawnEnemyEntity(
                 `nyar_sp_${Date.now()}_${i}`,
                 'eldritch_spawn',
@@ -12089,7 +12241,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 7. Rain Common-to-Rare combat items from the sky every 7s (X = player count, max 10 uncollected items on floor)
+    // 7. Rain Common-to-Rare combat items from the sky every 4s (X = player count, max 10 uncollected items on floor)
     if (this.isRoomAuthority()) {
       this.nyarRainTimerMs -= delta;
       if (this.nyarRainTimerMs <= 0) {
@@ -12128,17 +12280,25 @@ export class GameScene extends Phaser.Scene {
         }
 
         const rng = new SeededRandom((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
+        const centerX = this.roomWidthPx / 2;
+        const centerY = this.roomHeightPx / 2;
+        const minCenterDist = 64;
+        const maxX = Math.max(40, this.roomWidthPx - 36);
+        const maxY = Math.max(40, this.roomHeightPx - 36);
         for (let i = 0; i < playerCount && floorItemCount < 10; i++) {
-          let tx = Phaser.Math.Between(36, Math.max(40, this.roomWidthPx - 36));
-          let ty = Phaser.Math.Between(36, Math.max(40, this.roomHeightPx - 36));
-          for (let tries = 0; tries < 8; tries++) {
-            const cx = Phaser.Math.Between(36, Math.max(40, this.roomWidthPx - 36));
-            const cy = Phaser.Math.Between(36, Math.max(40, this.roomHeightPx - 36));
-            if (!this.isPointInSolidWall(cx, cy)) {
+          let tx = Phaser.Math.Between(36, maxX);
+          let ty = Phaser.Math.Between(36, maxY);
+          for (let tries = 0; tries < 24; tries++) {
+            const cx = Phaser.Math.Between(36, maxX);
+            const cy = Phaser.Math.Between(36, maxY);
+            if (Math.hypot(cx - centerX, cy - centerY) >= minCenterDist && !this.isPointInSolidWall(cx, cy)) {
               tx = cx;
               ty = cy;
               break;
             }
+          }
+          if (Math.hypot(tx - centerX, ty - centerY) < minCenterDist) {
+            tx = tx < centerX ? Math.max(36, centerX - minCenterDist) : Math.min(maxX, centerX + minCenterDist);
           }
           const itemId = i === 0 && forceHeartdew ? 'heartdew_potion' : rollBossCombatItemId(rng);
           const uid = `nyar_rain_${Date.now()}_${i}_${Math.floor(Math.random() * 9999)}`;
@@ -12176,14 +12336,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateBossAI(e: ActiveEnemy, angle: number, dist: number, delta: number, slowFactor: number): void {
-    if (e.defId === 'nyarlathotep') {
-      this.updateNyarlathotepBoss(e, angle, dist, delta, slowFactor);
-      return;
-    }
     const bossDef = BOSSES[e.defId];
     if (e.hp < e.maxHp * 0.5 && e.phase === 1) {
       e.phase = 2;
       this.spawnParticles(e.sprite.x, e.sprite.y, bossDef.accentColor, 14);
+    }
+    if (e.defId === 'nyarlathotep') {
+      this.updateNyarlathotepBoss(e, angle, dist, delta, slowFactor);
+      return;
     }
 
     // Floor 1 boss: keep original behavior intact
@@ -13828,8 +13988,10 @@ export class GameScene extends Phaser.Scene {
       if (this.currentRoom.type === 'secret') {
         const chestItemId = rollSecretChestItemId(rng);
         this.spawnRoomLoot(`sec_chest_${Date.now()}`, 'chest', 88, 88, chestItemId);
-        this.spawnRoomLoot(`sec_shard_${Date.now()}_1`, 'shard', 64, 88, undefined, 5);
-        this.spawnRoomLoot(`sec_shard_${Date.now()}_2`, 'shard', 112, 88, undefined, 5);
+        const secretShardA = scaleShardAmount(5);
+        const secretShardB = scaleShardAmount(5);
+        this.spawnRoomLoot(`sec_shard_${Date.now()}_1`, 'shard', 64, 88, undefined, secretShardA);
+        this.spawnRoomLoot(`sec_shard_${Date.now()}_2`, 'shard', 112, 88, undefined, secretShardB);
       } else {
         const itemId =
           this.isTutorial && this.currentRoom.tutorialStep === 6
@@ -14431,10 +14593,11 @@ export class GameScene extends Phaser.Scene {
             SoundSystem.playUnlock();
             this.scene.restart({
               levelIndex: 0,
-              floorSeed: getDailySeed(0),
+              floorSeed: getSeedForDate(this.runDateNum, 0),
               carryPlayer: this.playerState,
               carryLocalPlayers: localCoopSession.active ? this.localPlayers.map((lp) => lp.state) : undefined,
               carrySkeletons: this.getCarriedSkeletons(),
+              carryRunDateNum: this.runDateNum,
               exitedTestRoom: true,
             });
             return;

@@ -141,7 +141,8 @@ export class UIScene extends Phaser.Scene {
   private shopCloseTxt?: Phaser.GameObjects.BitmapText;
   private shopFocusRing?: Phaser.GameObjects.Rectangle;
   private overlayOpenedFrame = -1;
-  private shopClosedFrame = -1;
+  // Frame when the shop, map or pause overlay last closed
+  private overlayClosedFrame = -1;
   private shopFocusIndex = 0; // 0..2 = cards, 3 = CLOSE
   private unsubNav?: () => void;
   private unsubBtn?: () => void;
@@ -647,7 +648,10 @@ export class UIScene extends Phaser.Scene {
   private buildMapOverlay(): void {
     this.mapOverlay = this.add.container(0, 0).setVisible(false).setDepth(50);
     const dim = this.add.rectangle(180, 135, isKaiOsBuild() || usesTouchShell() || this.scale.width > 360 ? 720 : 360, isKaiOsBuild() || usesTouchShell() || this.scale.width > 360 ? 720 : 270, 0x0b0917, 0.72).setInteractive();
-    dim.on('pointerdown', () => this.closeMap());
+    dim.on('pointerdown', () => {
+      if (this.game.loop.frame <= this.overlayOpenedFrame) return;
+      this.closeMap();
+    });
     const panel = this.add.image(180, 135, 'ui_panel').setDisplaySize(isKaiOsBuild() ? 230 : 260, 196);
     this.mapTitleTxt = addPixelText(this, 180, 50, '', 8, 0xf49ac1, 0.5, 0.5, isKaiOsBuild() ? 216 : 240);
     this.mapModTxt = addPixelText(this, 180, 64, '', 8, 0x66ffd9, 0.5, 0.5, isKaiOsBuild() ? 216 : 236);
@@ -858,7 +862,7 @@ export class UIScene extends Phaser.Scene {
         this.renderFullMap(this.lastPayload);
       }
     } else {
-      this.shopClosedFrame = this.game.loop.frame;
+      this.overlayClosedFrame = this.game.loop.frame;
       if (isMobileMode()) {
         mobileInput.clearQueuedActions();
       }
@@ -883,8 +887,11 @@ export class UIScene extends Phaser.Scene {
       this.refreshPausePlayersList();
       this.pauseFocusIndex = 0;
       this.refreshPauseFocus();
-    } else if (isMobileMode()) {
-      mobileInput.clearQueuedActions();
+    } else {
+      this.overlayClosedFrame = this.game.loop.frame;
+      if (isMobileMode()) {
+        mobileInput.clearQueuedActions();
+      }
     }
     return next;
   }
@@ -893,8 +900,8 @@ export class UIScene extends Phaser.Scene {
     return this.pauseOverlay.visible || this.shopOverlay.visible || this.mapOverlay.visible;
   }
 
-  wasShopClosedRecently(): boolean {
-    return this.game.loop.frame <= this.shopClosedFrame + 1;
+  wasOverlayClosedRecently(): boolean {
+    return this.game.loop.frame <= this.overlayClosedFrame + 1;
   }
 
   shopMerchantName = 'Mimi';
@@ -978,7 +985,7 @@ export class UIScene extends Phaser.Scene {
 
   closeShop(): void {
     this.shopOverlay.setVisible(false);
-    this.shopClosedFrame = this.game.loop.frame;
+    this.overlayClosedFrame = this.game.loop.frame;
     if (isMobileMode()) {
       mobileInput.clearQueuedActions();
     }

@@ -2,7 +2,7 @@ import { BIOMES, LEVEL_MODIFIERS } from '../data/biomes';
 import { ARTIFACT_IDS, CONSUMABLES, CONSUMABLE_IDS, ARTIFACTS } from '../data/items';
 import { ENEMIES } from '../data/enemies';
 import { WEAPONS, WEAPON_IDS } from '../data/weapons';
-import { rollItemIdByRarities, SUPER_RARE_MERCHANT_IDS } from './InventorySystem';
+import { rollItemIdByRarities, SHARD_YIELD_DIVISOR, SUPER_RARE_MERCHANT_IDS } from './InventorySystem';
 import { LevelModifierId, RoomData, RoomType, ShopStockItem } from '../types/game';
 import { deriveSeed, SeededRandom } from '../utils/SeededGenerator';
 
@@ -1566,7 +1566,8 @@ export class DungeonGenerator {
           bonusItemId: rng.chance(0.5) ? rollItemIdByRarities(rng, ['common', 'uncommon']) : undefined,
           collected: false,
         });
-        if (rng.chance(0.45)) {
+        // 1/3 of the old 0.45 chance. Still one RNG call, so the rest of the floor stays the same.
+        if (rng.chance(0.45 / SHARD_YIELD_DIVISOR)) {
           room.loot.push({
             uid: `l7_sh_${room.gx}_${room.gy}`,
             kind: 'shard',

@@ -192,3 +192,16 @@ export function consumeUse(slots: (InventoryItem | null)[], slotIdx: number, amo
 export function hasArtifact(slots: (InventoryItem | null)[], artifactId: string): number {
   return slots.findIndex((s) => s && s.category === 'artifact' && s.id === artifactId && s.uses > 0);
 }
+
+// Crystal Shard income is tuned to 1/3 of its original value.
+export const SHARD_YIELD_DIVISOR = 3;
+
+// Scales an old Crystal Shard amount to 1/3 of its value. The whole part is always given and the
+// fraction becomes a chance for one more shard, so the average equals oldAmount / 3.
+export function scaleShardAmount(oldAmount: number): number {
+  if (oldAmount <= 0) return 0;
+  const scaled = oldAmount / SHARD_YIELD_DIVISOR;
+  const whole = Math.floor(scaled);
+  const fraction = scaled - whole;
+  return whole + (fraction > 0 && Math.random() < fraction ? 1 : 0);
+}

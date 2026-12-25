@@ -44,11 +44,15 @@ export function deriveSeed(baseSeed: number, a: number, b = 0): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-export function getDailySeed(levelIndex = 0): number {
+export function getDailyDateNum(): number {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
-  const d = now.getDate();
-  const dateNum = y * 10000 + m * 100 + d;
+  return now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+}
+
+export function getSeedForDate(dateNum: number, levelIndex = 0): number {
   return deriveSeed(dateNum, levelIndex + 1, 0x9e3779b9);
+}
+
+export function getDailySeed(levelIndex = 0): number {
+  return getSeedForDate(getDailyDateNum(), levelIndex);
 }
