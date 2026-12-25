@@ -152,7 +152,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   voidling: {
     id: 'voidling',
     name: 'Voidling',
-    hp: 8,
+    hp: 6,
     speed: 29,
     damage: 1,
     behavior: 'ambush',
@@ -383,7 +383,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   night_weaver: {
     id: 'night_weaver',
     name: 'Night Weaver',
-    hp: 7,
+    hp: 4,
     speed: 62,
     damage: 1,
     behavior: 'ambush',

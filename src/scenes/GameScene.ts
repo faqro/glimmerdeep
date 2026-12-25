@@ -11124,15 +11124,21 @@ export class GameScene extends Phaser.Scene {
           e.sprite.setVelocity(Math.cos(strafeA) * spd, Math.sin(strafeA) * spd);
           if (e.aiTimerMs <= 0) {
             e.aiTimerMs = e.attackCooldownMs;
-            for (const off of [-0.26, 0, 0.26]) {
-              this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 90, 1, 0xc084fc, false, e.uid, {
-                textureKey: 'proj_needle',
-                rotateToVelocity: true,
-                inflictEffect: 'sluggish',
-                inflictDurationMs: 2500,
-                lifeMs: 1700,
-              });
-            }
+            const offsets = Math.random() < 0.5 ? [-0.26, 0, 0.26] : [0.26, 0, -0.26];
+            offsets.forEach((off, i) => {
+              const fire = () => {
+                if (!this.activeEnemies.includes(e) || !e.sprite.active) return;
+                this.createEnemyProjectile(e.sprite.x, e.sprite.y, angle + off, 90, 1, 0xc084fc, false, e.uid, {
+                  textureKey: 'proj_needle',
+                  rotateToVelocity: true,
+                  inflictEffect: 'sluggish',
+                  inflictDurationMs: 2500,
+                  lifeMs: 1700,
+                });
+              };
+              if (i === 0) fire();
+              else this.time.delayedCall(i * 110, fire);
+            });
           }
         } else {
           e.sprite.setVelocity(0, 0);
@@ -12617,9 +12623,6 @@ export class GameScene extends Phaser.Scene {
         if (p.shooterUid) {
           const shooter = this.activeEnemies.find((e) => e.uid === p.shooterUid);
           if (shooter) shooter.blockedShots = 0;
-        }
-        if (p.burns) {
-          StatusEffectManager.addEffect(this.playerState.statusEffects, 'burning', 3000);
         }
         if (p.inflictEffect) {
           StatusEffectManager.addEffect(this.playerState.statusEffects, p.inflictEffect, p.inflictDurationMs ?? 2500);
@@ -14614,11 +14617,11 @@ export class GameScene extends Phaser.Scene {
         this.acidRainDmgTimerMs = 7000;
         if (localCoopSession.active) {
           for (const lp of this.localPlayers) {
-            if (!lp.state.downed && !StatusEffectManager.has(lp.state.statusEffects, 'fireproof')) {
+            if (!lp.state.downed && lp.state.hp > 2 && !StatusEffectManager.has(lp.state.statusEffects, 'fireproof')) {
               this.withLocalPlayer(lp, () => this.damagePlayer(1));
             }
           }
-        } else if (!this.playerState.downed && !StatusEffectManager.has(this.playerState.statusEffects, 'fireproof')) {
+        } else if (!this.playerState.downed && this.playerState.hp > 2 && !StatusEffectManager.has(this.playerState.statusEffects, 'fireproof')) {
           this.damagePlayer(1);
         }
       }
