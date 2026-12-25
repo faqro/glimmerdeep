@@ -160,6 +160,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     projectileColor: 0xff47b6,
     attackCooldownMs: 1650,
     shardDrop: 6,
+    heartDropChance: 0.3,
   },
   // --- Floor 2: Crystal Hollows ---
   prism_mite: {
@@ -377,6 +378,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     projectileColor: 0xff47b6,
     attackCooldownMs: 1750,
     shardDrop: 3,
+    heartDropChance: 0.3,
   },
   night_weaver: {
     id: 'night_weaver',
@@ -388,6 +390,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     spriteKey: 'enemy_night_weaver',
     attackCooldownMs: 1900,
     shardDrop: 5,
+    heartDropChance: 0.3,
   },
   abyss_watcher: {
     id: 'abyss_watcher',
@@ -400,6 +403,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     projectileColor: 0xc084fc,
     attackCooldownMs: 1600,
     shardDrop: 5,
+    heartDropChance: 0.3,
   },
   dread_knight: {
     id: 'dread_knight',
@@ -411,6 +415,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     spriteKey: 'enemy_dread_knight',
     attackCooldownMs: 1950,
     shardDrop: 7,
+    heartDropChance: 0.3,
   },
   eldritch_spawn: {
     id: 'eldritch_spawn',
@@ -422,6 +427,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     spriteKey: 'enemy_eldritch_spawn',
     attackCooldownMs: 1400,
     shardDrop: 2,
+    heartDropChance: 0.3,
   },
 };
 

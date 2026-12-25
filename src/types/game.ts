@@ -164,6 +164,7 @@ export interface EnemyDef {
   projectileColor?: number;
   attackCooldownMs?: number;
   shardDrop: number;
+  heartDropChance?: number;
 }
 
 export interface BossDef {

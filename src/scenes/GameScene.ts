@@ -6777,7 +6777,7 @@ export class GameScene extends Phaser.Scene {
     const def = ENEMIES[enemy.defId];
     const bonusShard = this.floor.modifier === 'greedy_shadows' ? 1 : 0;
     this.spawnRoomLoot(`sh_${Date.now()}_${Math.random()}`, 'shard', ex, ey, undefined, (def?.shardDrop ?? 2) + bonusShard);
-    if (Math.random() < 0.18) {
+    if (Math.random() < (def?.heartDropChance ?? 0.18)) {
       this.spawnRoomLoot(`ht_${Date.now()}_${Math.random()}`, 'heart', ex + 8, ey);
     }
     if (enemy.isElite) {
@@ -6903,7 +6903,7 @@ export class GameScene extends Phaser.Scene {
       const shrineX = this.specialObjs.shrine.x;
       const shrineY = this.specialObjs.shrine.y;
       this.markActorUsedHealing(this.currentRoom, this.playerState.id);
-      const heal = this.currentRoom.type === 'start' || this.floor.modifier === 'lunar_bloom' ? 6 : 4;
+      const heal = this.currentRoom.type === 'start' || this.currentRoom.chamberShrine || this.floor.modifier === 'lunar_bloom' ? 6 : 4;
       this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + heal);
       this.runFlags.healedAtAll = true;
       SoundSystem.playHeal();
@@ -7028,11 +7028,11 @@ export class GameScene extends Phaser.Scene {
             }
             model.used = true;
             this.drawPillarVisual(pObj.gfx, pObj.tx, pObj.ty, true);
-            this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + 4);
+            this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + 5);
             SoundSystem.playHeal();
             this.spawnParticles(pObj.x, pObj.y, 0x66ffd9, 10);
             this.spawnParticles(pObj.x, pObj.y, 0x94a3b8, 8);
-            this.ui.showToast('Pillar restored 2 Hearts!', '#66ffd9');
+            this.ui.showToast('Pillar restored 2.5 Hearts!', '#66ffd9');
           } else {
             const downedAllies = Array.from(this.remotePlayers.values())
               .filter((p) => p.downed)
@@ -15099,7 +15099,7 @@ export class GameScene extends Phaser.Scene {
         (po) => !this.currentRoom.pillars![po.idx]?.used && Phaser.Math.Distance.Between(px, py, po.x, po.y) < 32
       )
     ) {
-      return net.mode === 'solo' && !localCoopSession.active ? '[E] Pillar Blessing (+2 Hearts)' : '[E] Pillar Revive';
+      return net.mode === 'solo' && !localCoopSession.active ? '[E] Pillar Blessing (+2.5 Hearts)' : '[E] Pillar Revive';
     }
     if (
       (this.currentRoom.type === 'puzzle' || this.currentRoom.type === 'secret') &&
