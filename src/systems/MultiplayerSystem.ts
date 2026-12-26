@@ -4,6 +4,7 @@ import { PLAYER_PALETTES, pickRandomPaletteId } from '../data/palettes';
 import { isKaiOsBuild } from '../kaios/KaiOsBuild';
 import { isSkinUnlocked } from '../kaios/KaiOsProgress';
 import { GameMode, LobbyPlayerInfo, PlayerStateSnapshot } from '../types/game';
+import { LiteProfile, LiteSender, liteProfile, mergeCaps, relayTargets } from './LiteFeed';
 import { isSteamworksBuild, steamSystem } from './SteamSystem';
 
 export type SignalingBackend = 'nostr' | 'mqtt';
@@ -14,7 +15,7 @@ export interface NetChatMessage {
   ts: number;
 }
 
-const APP_ID = 'glimmerdeep-roguelike-v3';
+const APP_ID = 'glimmerdeep-roguelike-v4';
 const SIGNALING_STORAGE_KEY = 'glimmerdeep_signaling';
 const PLAYER_UID_STORAGE_KEY = 'glimmerdeep_player_uid';
 const HEARTBEAT_INTERVAL_MS = 3000;
@@ -272,6 +273,7 @@ export class MultiplayerSystem {
   private directPeers = new Set<string>();
   private seenRelayIds = new Set<string>();
   private relaySeq = 0;
+  private liteFeed = new LiteSender(); // paces what lite peers (the DS) get from us
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private sendLobbyFn: ((data: LobbyPlayerInfo, target?: string) => void) | null = null;
   private sendStartFn: ((data: { seed: number; levelIndex: number; restorePlayer?: PlayerStateSnapshot }, target?: string) => void) | null = null;
@@ -551,29 +553,20 @@ export class MultiplayerSystem {
       return true;
     };
 
-    const sendRelay = (ch: RelayChannel, data: unknown, to = '*', from = this.localPeerId, excludePeer?: string) => {
-      if (this.directPeers.size === 0) return;
+    const sendRelay = (ch: RelayChannel, data: unknown, to = '*', from = this.localPeerId, excludePeer?: string, directCopy = false) => {
+      const targets = relayTargets(this.localPeerId, false, this.directPeers, this.peerCaps(), from, to, excludePeer, directCopy);
+      if (targets.length === 0) return;
       const id = `${from}_${++this.relaySeq}_${Date.now()}`;
       markSeenRelay(id);
       const env: RelayEnvelope = { id, from, to, ttl: 3, ch, data: data as JsonValue };
-      if (to !== '*' && this.directPeers.has(to)) {
-        relayAct.send(env, { target: to }).catch(() => {});
-        return;
-      }
-      for (const dp of this.directPeers) {
-        if (dp !== excludePeer) {
-          relayAct.send(env, { target: dp }).catch(() => {});
-        }
+      for (const dp of targets) {
+        relayAct.send(env, { target: dp }).catch(() => {});
       }
     };
 
-    const sendWithRelayFallback = <T>(
-      act: { send: (d: T, opts?: { target?: string }) => Promise<unknown> },
-      ch: RelayChannel,
-      data: T,
-      target?: string,
-      alwaysRelayBroadcast = false
-    ) => {
+    type Action<T> = { send: (d: T, opts?: { target?: string | string[] }) => Promise<unknown> };
+
+    const sendWithRelayFallback = <T>(act: Action<T>, ch: RelayChannel, data: T, target?: string, alwaysRelayBroadcast = false) => {
       if (target) {
         if (this.directPeers.has(target)) {
           act.send(data, { target }).catch(() => {});
@@ -584,16 +577,38 @@ export class MultiplayerSystem {
       }
       act.send(data).catch(() => {});
       if (alwaysRelayBroadcast || this.players.size > this.directPeers.size + 1) {
-        sendRelay(ch, data, '*');
+        sendRelay(ch, data, '*', this.localPeerId, undefined, true);
+      }
+    };
+
+    // Full-rate peers get `data` as before; lite peers their own trimmed, paced copy (none when `lite` returns null)
+    const sendFeed = <T>(act: Action<T>, ch: RelayChannel, data: T, lite: (peerId: string, profile: LiteProfile) => unknown) => {
+      const slow = this.litePeers();
+      if (slow.size === 0) {
+        sendWithRelayFallback(act, ch, data);
+        return;
+      }
+      const active = room.getPeers();
+      const full = Array.from(this.directPeers).filter((p) => !slow.has(p) && p in active);
+      if (full.length > 0) act.send(data, { target: full }).catch(() => {});
+      for (const p of this.players.keys()) {
+        if (p !== this.localPeerId && !this.directPeers.has(p) && !slow.has(p)) sendRelay(ch, data, p);
+      }
+      for (const [peerId, profile] of slow) {
+        const out = lite(peerId, profile);
+        if (out) sendWithRelayFallback(act, ch, out as T, peerId);
       }
     };
 
     this.sendLobbyFn = (data, target) => sendWithRelayFallback(lobbyAct, 'lobby', data, target, true);
     this.sendStartFn = (data, target) => sendWithRelayFallback(startAct, 'start', data, target, true);
-    this.sendPlayerStateFn = (data, target) => sendWithRelayFallback(playerAct, 'pstate', data, target);
-    this.sendWorldSyncFn = (data, target) => sendWithRelayFallback(worldAct, 'wsync', data, target);
-    this.sendRoomSyncFn = (data, target) => sendWithRelayFallback(roomSyncAct, 'rsync', data, target);
-    this.sendAttackFn = (data, target) => sendWithRelayFallback(attackAct, 'attack', data, target);
+    this.sendPlayerStateFn = (data) =>
+      sendFeed(playerAct, 'pstate', data, (p, prof) => this.liteFeed.playerState(p, prof, data, performance.now()));
+    this.sendWorldSyncFn = (data) =>
+      sendFeed(worldAct, 'wsync', data, (p, prof) => this.liteFeed.worldSync(p, prof, data, performance.now()));
+    this.sendRoomSyncFn = (data) =>
+      sendFeed(roomSyncAct, 'rsync', data, (p, prof) => this.liteFeed.roomSync(p, prof, data, performance.now()));
+    this.sendAttackFn = (data) => sendFeed(attackAct, 'attack', data, () => null); // lite peers draw no remote attacks
     this.sendInteractFn = (data, target) => sendWithRelayFallback(interactAct, 'interact', data, target);
     this.sendPlayAgainFn = (data, target) => sendWithRelayFallback(playAgainAct, 'playagain', data, target, true);
     this.sendChatFn = (data, target) => sendWithRelayFallback(chatAct, 'chat', data, target, true);
@@ -603,7 +618,7 @@ export class MultiplayerSystem {
       if (fromPeer === this.localPeerId) return;
       if (this.players.size >= 4 && !this.players.has(fromPeer)) return;
       const isNew = !this.players.has(fromPeer);
-      const fullInfo = { ...info, peerId: fromPeer };
+      const fullInfo = { ...info, ...mergeCaps(this.players.get(fromPeer), info), peerId: fromPeer };
       this.players.set(fromPeer, fullInfo);
 
       // Reverse assign Steam lobby: if host advertises a Steam lobby ID over Trystero, join it automatically
@@ -650,6 +665,7 @@ export class MultiplayerSystem {
 
     const handlePlayerStateMessage = (state: PlayerStateSnapshot, fromPeer: string) => {
       this.peerLastSeen.set(fromPeer, Date.now());
+      this.liteFeed.seePlayerState(fromPeer, state);
       this.onRemotePlayerState?.(state, fromPeer);
     };
 
@@ -747,14 +763,9 @@ export class MultiplayerSystem {
 
       if (env.to !== this.localPeerId && env.ttl > 1) {
         const nextEnv: RelayEnvelope = { ...env, ttl: env.ttl - 1 };
-        if (env.to !== '*' && this.directPeers.has(env.to)) {
-          relayAct.send(nextEnv, { target: env.to }).catch(() => {});
-        } else {
-          for (const dp of this.directPeers) {
-            if (dp !== ctx.peerId && dp !== env.from) {
-              relayAct.send(nextEnv, { target: dp }).catch(() => {});
-            }
-          }
+        const targets = relayTargets(this.localPeerId, false, this.directPeers, this.peerCaps(), env.from, env.to, ctx.peerId, false);
+        for (const dp of targets) {
+          if (dp !== env.from) relayAct.send(nextEnv, { target: dp }).catch(() => {});
         }
       }
     });
@@ -764,10 +775,7 @@ export class MultiplayerSystem {
       this.directPeers.add(peerId);
       this.peerLastSeen.set(peerId, Date.now());
       this.connectionError = null;
-      const selfInfo = this.players.get(this.localPeerId);
-      if (selfInfo) {
-        lobbyAct.send(selfInfo, { target: peerId }).catch(() => {});
-      }
+      this.announceLinks();
       // Share known indirect/other peers with the newly connected peer
       for (const p of this.players.values()) {
         if (p.peerId !== this.localPeerId && p.peerId !== peerId) {
@@ -784,6 +792,7 @@ export class MultiplayerSystem {
         sendRelay('peer_left', peerId, '*', this.localPeerId, peerId);
       }
       this.handlePeerLeave(peerId);
+      this.announceLinks();
     });
 
     room.onError((err) => {
@@ -816,7 +825,9 @@ export class MultiplayerSystem {
       if (this.room !== room || this.mode === 'solo') return;
       const now = Date.now();
       const activeDirect = Object.keys(room.getPeers());
+      let linksChanged = false;
       for (const peerId of activeDirect) {
+        linksChanged ||= !this.directPeers.has(peerId);
         this.directPeers.add(peerId);
         if (!this.players.has(peerId)) {
           const selfInfo = this.players.get(this.localPeerId);
@@ -844,9 +855,33 @@ export class MultiplayerSystem {
         if (now - last > PEER_STALE_TIMEOUT_MS && this.players.has(peerId)) {
           this.directPeers.delete(peerId);
           this.handlePeerLeave(peerId);
+          linksChanged = true;
         }
       }
+      if (linksChanged) this.announceLinks();
     }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  // Others route relayed messages by who is directly connected to whom
+  private announceLinks(): void {
+    const self = this.players.get(this.localPeerId);
+    if (!self) return;
+    self.links = Array.from(this.directPeers);
+    this.sendLobbyFn?.(self);
+  }
+
+  private peerCaps(): Map<string, LobbyPlayerInfo> {
+    const peers = new Map(this.players);
+    peers.delete(this.localPeerId);
+    return peers;
+  }
+
+  private litePeers(): Map<string, LiteProfile> {
+    const lite = new Map<string, LiteProfile>();
+    for (const [peerId, info] of this.players) {
+      if (peerId !== this.localPeerId && info.lite) lite.set(peerId, liteProfile(info.lite));
+    }
+    return lite;
   }
 
   private syncRosterFromHost(lobbyPlayers: LobbyPlayerInfo[]): void {
@@ -864,6 +899,7 @@ export class MultiplayerSystem {
         existing.name = lp.name;
         existing.paletteId = lp.paletteId;
         existing.ready = lp.ready;
+        Object.assign(existing, mergeCaps(existing, lp));
       }
     }
     for (const peerId of Array.from(this.players.keys())) {
@@ -878,6 +914,7 @@ export class MultiplayerSystem {
     this.players.delete(peerId);
     this.peerLastSeen.delete(peerId);
     this.directPeers.delete(peerId);
+    this.liteFeed.forget(peerId);
     this.onPeerLeft?.(peerId, leaving);
 
     if (leaving?.isHost && this.players.size > 0) {
@@ -924,6 +961,7 @@ export class MultiplayerSystem {
       ready,
       isHost: this.mode === 'host',
       joinedAt: this.localJoinedAt,
+      links: Array.from(this.directPeers),
       steamId: steamSystem.getCachedSteamId() ?? undefined,
       steamLobbyId: this.mode === 'host' ? (steamSystem.getCurrentLobbyId() ?? undefined) : undefined,
     };
@@ -1008,6 +1046,7 @@ export class MultiplayerSystem {
     this.players.clear();
     this.peerLastSeen.clear();
     this.directPeers.clear();
+    this.liteFeed.clear();
     this.seenRelayIds.clear();
     this.sendLobbyFn = null;
     this.sendStartFn = null;

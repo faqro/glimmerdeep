@@ -376,4 +376,8 @@ export interface LobbyPlayerInfo {
   joinedAt?: number;
   steamId?: string;
   steamLobbyId?: string;
+  // Relay routing and the low-bandwidth feed (systems/LiteFeed.ts); optional, absent from older builds
+  links?: string[];
+  noRelay?: boolean;
+  lite?: { pstateMs?: number; rsyncMs?: number; wsyncMs?: number; sync?: number };
 }
