@@ -665,7 +665,7 @@ export class MultiplayerSystem {
 
     const handlePlayerStateMessage = (state: PlayerStateSnapshot, fromPeer: string) => {
       this.peerLastSeen.set(fromPeer, Date.now());
-      this.liteFeed.seePlayerState(fromPeer, state);
+      this.liteFeed.seePlayerState(fromPeer, state, performance.now());
       this.onRemotePlayerState?.(state, fromPeer);
     };
 

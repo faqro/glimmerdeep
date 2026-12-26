@@ -21,6 +21,7 @@ export interface PeerCaps {
 type Obj = Record<string, unknown>;
 
 const SLACK_MS = 10; // senders tick every 16-50 ms; don't slip a whole tick past the interval
+const QUIET_MS = 1500; // lite peers send their pstate about 10 times a second
 
 export function liteProfile(lite: Partial<LiteProfile>): LiteProfile {
   const ms = (v: unknown, fallback: number, lo: number, hi: number) =>
@@ -118,42 +119,50 @@ function keepTrue(src: Obj, dst: Obj, keys: string[]): void {
 }
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? (v as Obj[]) : []);
 
-// Inventory and own shots are left out: a lite peer draws neither
-export function trimPlayerState(s: Obj): Obj {
-  const o: Obj = { lite: 1 };
-  keep(s, o, ['id']);
-  keepInt(s, o, ['gx', 'gy', 'x', 'y', 'vx', 'vy']);
-  keep(s, o, ['hp', 'maxHp', 'downed', 'downedTimerMs', 'dodging', 'flipX', 'animState']);
-  o.statusEffects = list(s.statusEffects).map((e) => {
+// Inventory and own shots are left out: a lite peer draws neither. Fields at the receiver's defaults are left out too.
+// `t` (the sender's clock, ms) lets the receiver drop states that are seconds old.
+export function trimPlayerState(s: Obj, t: number): Obj {
+  const o: Obj = { lite: 1, t: Math.round(t) };
+  keepInt(s, o, ['gx', 'gy', 'x', 'y']);
+  keepInt(s, o, ['vx', 'vy', 'downedTimerMs'], true);
+  keep(s, o, ['hp', 'maxHp']);
+  keepTrue(s, o, ['downed', 'dodging', 'flipX']);
+  if (s.animState !== undefined && s.animState !== 'idle') o.animState = s.animState;
+  const effects = list(s.statusEffects).map((e) => {
     const t: Obj = {};
     keep(e, t, ['id']);
     keepInt(e, t, ['remainingMs']);
     keep(e, t, ['isPositive']);
     return t;
   });
+  if (effects.length) o.statusEffects = effects;
   return o;
 }
+
+const SHOT_DEFAULTS: Obj = { color: 0xffffff, damage: 1, textureKey: 'proj_orb', scale: 1 };
 
 function trimShots(shots: unknown): Obj[] {
   return list(shots).map((p) => {
     const o: Obj = {};
     keep(p, o, ['uid']);
-    keepInt(p, o, ['x', 'y', 'vx', 'vy']);
-    keep(p, o, ['color', 'damage', 'textureKey', 'scale']);
+    keepInt(p, o, ['x', 'y']);
+    keepInt(p, o, ['vx', 'vy'], true);
+    keep(p, o, Object.keys(SHOT_DEFAULTS).filter((k) => p[k] !== SHOT_DEFAULTS[k]));
     keepTrue(p, o, ['burns', 'rotateToVelocity', 'fromPlayer', 'starBomb']);
     return o;
   });
 }
 
-export function trimRoomSync(s: Obj): Obj {
-  const o: Obj = { lite: 1 };
+export function trimRoomSync(s: Obj, t: number): Obj {
+  const o: Obj = { lite: 1, t: Math.round(t) };
   keep(s, o, ['gx', 'gy', 'cleared', 'doorsLocked', 'bossDefeated']);
   o.enemies = list(s.enemies).map((e) => {
     const t: Obj = {};
     keep(e, t, ['uid']);
     keepInt(e, t, ['x', 'y']);
     keepInt(e, t, ['vx', 'vy'], true);
-    keep(e, t, ['hp', 'alive']);
+    keep(e, t, ['hp']);
+    if (e.alive === false) t.alive = false;
     keepInt(e, t, ['slowedMs', 'burningMs', 'frostSlowMs', 'windSlowMs', 'frozenMs', 'bubbledMs', 'timeFrozenMs'], true);
     keep(e, t, ['tn']);
     return t;
@@ -173,7 +182,6 @@ function trimRoomState(rs: Obj): Obj {
       keep(e, t, ['uid']);
       keepInt(e, t, ['x', 'y']);
       keep(e, t, ['hp']);
-      t.alive = true;
       return t;
     });
   return o;
@@ -189,6 +197,7 @@ function roomSignature(room: Obj): string {
 interface PeerFeed {
   gx: number;
   gy: number;
+  heardAt: number; // last pstate from this peer
   roomNow: boolean;
   floorNow: boolean;
   pstateAt: number;
@@ -219,7 +228,7 @@ export class LiteSender {
     let p = this.peers.get(peerId);
     if (!p) {
       p = {
-        gx: -1, gy: -1, roomNow: false, floorNow: false, pstateAt: -1e9, rsyncAt: -1e9, wsyncAt: -1e9, rosterAt: -1e9,
+        gx: -1, gy: -1, heardAt: -1, roomNow: false, floorNow: false, pstateAt: -1e9, rsyncAt: -1e9, wsyncAt: -1e9, rosterAt: -1e9,
         pstateKey: '', rsyncKey: '', floor: '', roster: '', sync: -1, rooms: new Map(),
       };
       this.peers.set(peerId, p);
@@ -227,8 +236,9 @@ export class LiteSender {
     return p;
   }
 
-  seePlayerState(peerId: string, state: { gx?: number; gy?: number }): void {
+  seePlayerState(peerId: string, state: { gx?: number; gy?: number }, now: number): void {
     const p = this.peer(peerId);
+    p.heardAt = now;
     const gx = state.gx ?? -1;
     const gy = state.gy ?? -1;
     if (gx !== p.gx || gy !== p.gy) {
@@ -238,30 +248,37 @@ export class LiteSender {
     }
   }
 
+  // A lite peer that has gone quiet (stalled on a load, or on a bad connection) gets no periodic states until it is heard
+  // from again, so they don't queue up and arrive seconds late.
+  private quiet(p: PeerFeed, now: number): boolean {
+    return p.heardAt >= 0 && now - p.heardAt > QUIET_MS;
+  }
+
   // Room, HP and downed changes go out at once; otherwise pstateMs in the peer's room, at most 1/s elsewhere
   playerState(peerId: string, prof: LiteProfile, state: object, now: number): Obj | null {
     const s = state as Obj;
     const p = this.peer(peerId);
+    if (this.quiet(p, now)) return null;
     const key = JSON.stringify([s.gx, s.gy, s.downed, s.hp]);
     const same = p.gx < 0 || (s.gx === p.gx && s.gy === p.gy);
     const interval = same ? prof.pstateMs : Math.max(prof.pstateMs, 1000);
     if (key === p.pstateKey && now - p.pstateAt < interval - SLACK_MS) return null;
     p.pstateKey = key;
     p.pstateAt = now;
-    return trimPlayerState(s);
+    return trimPlayerState(s, now);
   }
 
   // Only the room the peer is in; door / clear / enemy count changes and room entry go out at once
   roomSync(peerId: string, prof: LiteProfile, sync: object, now: number): Obj | null {
     const s = sync as Obj;
     const p = this.peer(peerId);
-    if (s.gx !== p.gx || s.gy !== p.gy) return null;
+    if (this.quiet(p, now) || s.gx !== p.gx || s.gy !== p.gy) return null;
     const key = JSON.stringify([s.gx, s.gy, s.cleared, s.doorsLocked, s.bossDefeated, list(s.enemies).length]);
     if (!p.roomNow && key === p.rsyncKey && now - p.rsyncAt < prof.rsyncMs - SLACK_MS) return null;
     p.roomNow = false;
     p.rsyncKey = key;
     p.rsyncAt = now;
-    return trimRoomSync(s);
+    return trimRoomSync(s, now);
   }
 
   // The whole floor on a new floor or when the peer asks; afterwards its room plus rooms that changed
