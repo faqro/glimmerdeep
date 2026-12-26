@@ -8,7 +8,7 @@ Available on:
 - [Google Play Store (Mobile/Android TV)](https://play.google.com/store/apps/details?id=com.orion.glimmerdeep) (Solo/Online, Local for Android TV)
 - [Android](https://github.com/faqro/glimmerdeep/releases/latest) (Solo/Online)
 - [Web/PWA](https://faqro.github.io/glimmerdeep) (Solo/Online)
-- [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (Solo)
+- [Nintendo DS](https://github.com/faqro/glimmerdeep-ds/releases/latest) (Solo/Online) (!) ONLINE IS EXPERIMENTAL
 - [Nintendo 3DS](https://github.com/faqro/glimmerdeep-3ds/releases/latest) (Solo/Online)
 - [Nintendo Wii](https://github.com/faqro/glimmerdeep-wii/releases/latest) (Solo/Online/Local)
 - [Nintendo Wii U](https://github.com/faqro/glimmerdeep-wiiu/releases/latest) (Solo/Online/Local)
