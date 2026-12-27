@@ -302,6 +302,10 @@ export interface RoomData {
     runes: Array<{ id: string; idx: number; tx: number; ty: number; color: number }>;
   };
   bossDefeated?: boolean;
+  // The boss as last seen, so that re-entering the room doesn't heal it
+  bossState?: { hp: number; x: number; y: number };
+  // A teammate has already had these enemies moving, so they don't spawn in again
+  engaged?: boolean;
   brokenCrates?: string[];
   widthTiles?: number;
   heightTiles?: number;

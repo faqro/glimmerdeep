@@ -1652,6 +1652,11 @@ export class GameScene extends Phaser.Scene {
             if (ev.status) this.applyEnemyStatus(ae, ev.status);
           }
         }
+      } else if (ev.kind === 'portal') {
+        const room = this.floor.rooms[ev.gy]?.[ev.gx];
+        if (net.mode === 'host' && room?.type === 'boss' && room.bossDefeated && this.areLivingPlayersInRoom(ev.gx, ev.gy)) {
+          this.tryAdvanceLevel(true);
+        }
       } else if (ev.kind === 'boss_summon') {
         if (
           this.levelIndex === 6 &&
@@ -1822,6 +1827,7 @@ export class GameScene extends Phaser.Scene {
         }
 
         if (!isSelfAuthorityInRoom) {
+          this.noteRemoteEnemies(r, rs.enemies);
           const syncedIds = new Set(rs.enemies.map((es) => es.uid));
           for (const es of rs.enemies) {
             const re = r.enemies.find((e) => e.uid === es.uid);
@@ -1927,6 +1933,7 @@ export class GameScene extends Phaser.Scene {
       if (sync.bossDefeated !== undefined) r.bossDefeated = sync.bossDefeated;
       this.syncAnvilDoors();
 
+      this.noteRemoteEnemies(r, sync.enemies);
       const syncedIds = new Set(sync.enemies.map((es) => es.uid));
       for (const es of sync.enemies) {
         const re = r.enemies.find((e) => e.uid === es.uid);
@@ -2241,6 +2248,40 @@ export class GameScene extends Phaser.Scene {
     return offsets[Math.min(Math.max(slot, 0), offsets.length - 1)];
   }
 
+  private saveRoomEnemies(): void {
+    for (const ae of this.activeEnemies) {
+      if (ae.uid === 'boss') {
+        if (ae.hp > 0 && ae.sprite.active) {
+          this.currentRoom.bossState = { hp: ae.hp, x: ae.sprite.x, y: ae.sprite.y };
+        }
+        continue;
+      }
+      const re = this.currentRoom.enemies.find((e) => e.uid === ae.uid);
+      if (re) {
+        re.x = ae.sprite.active ? ae.sprite.x : re.x;
+        re.y = ae.sprite.active ? ae.sprite.y : re.y;
+        re.hp = ae.hp;
+        re.alive = ae.hp > 0;
+      }
+    }
+  }
+
+  // Call before a teammate's enemy list is copied into the room: the boss isn't in room.enemies, and movement shows
+  // that someone has already been fighting here
+  private noteRemoteEnemies(
+    room: RoomData,
+    synced: Array<{ uid: string; x: number; y: number; hp: number; alive?: boolean }>
+  ): void {
+    for (const es of synced) {
+      if (es.uid === 'boss') {
+        if (es.alive !== false && es.hp > 0) room.bossState = { hp: es.hp, x: es.x, y: es.y };
+        continue;
+      }
+      const re = room.enemies.find((e) => e.uid === es.uid);
+      if (re && (Math.abs(es.x - re.x) > 2 || Math.abs(es.y - re.y) > 2)) room.engaged = true;
+    }
+  }
+
   private loadRoom(gx: number, gy: number, spawnX: number, spawnY: number, isSpectating = false): void {
     const isInitialSpawn = this.pendingInitialSpawn;
     this.pendingInitialSpawn = false;
@@ -2248,16 +2289,8 @@ export class GameScene extends Phaser.Scene {
       this.despawnAllTestEnemies();
     }
     // Save active enemy positions/HP back into currentRoom before leaving
-    if (this.currentRoom && this.activeEnemies.length > 0 && this.isRoomAuthority()) {
-      for (const ae of this.activeEnemies) {
-        const re = this.currentRoom.enemies.find((e) => e.uid === ae.uid);
-        if (re) {
-          re.x = ae.sprite.active ? ae.sprite.x : re.x;
-          re.y = ae.sprite.active ? ae.sprite.y : re.y;
-          re.hp = ae.hp;
-          re.alive = ae.hp > 0;
-        }
-      }
+    if (this.currentRoom && this.isRoomAuthority()) {
+      this.saveRoomEnemies();
     }
 
     // Clear previous room objects
@@ -3079,10 +3112,12 @@ export class GameScene extends Phaser.Scene {
       const aliveList = room.enemies.filter((e) => e.alive);
       if (aliveList.length > 0) {
         room.doorsLocked = true;
+        // No spawn-in for enemies a teammate has already fought
+        const spawnIn = firstVisit && !room.engaged && room.enemies.every((e) => e.alive && e.hp >= e.maxHp);
         for (const es of aliveList) {
-          this.spawnEnemyEntity(es.uid, es.defId, es.x, es.y, es.hp, es.maxHp, !!es.isElite, false, firstVisit);
+          this.spawnEnemyEntity(es.uid, es.defId, es.x, es.y, es.hp, es.maxHp, !!es.isElite, false, spawnIn);
         }
-        if (firstVisit) SoundSystem.playEnemySpawn();
+        if (spawnIn) SoundSystem.playEnemySpawn();
       } else {
         room.cleared = true;
         room.doorsLocked = false;
@@ -3096,21 +3131,32 @@ export class GameScene extends Phaser.Scene {
         room.doorsLocked = true;
       }
       if (!room.bossDefeated) {
-        if (this.levelIndex === 6) {
+        const saved = room.bossState;
+        if (this.levelIndex === 6 && !saved) {
           // Level 7 boss room starts eerily empty until the player steps inward
           this.nyarlathotepSummonPending = true;
           this.nyarlathotepSummoning = false;
           SoundSystem.stopBossEvilLaughLoop();
           SoundSystem.setMusicTrack(this.getNormalMusicTrack());
         } else {
+          this.nyarlathotepSummonPending = false;
+          this.nyarlathotepSummoning = false;
           room.doorsLocked = true;
           const bossDef = BOSSES[biome.bossId];
           const playerScale = 1 + Math.max(0, net.players.size - 1) * 0.45;
           const bHp = Math.round(bossDef.hp * playerScale);
-          this.spawnEnemyEntity('boss', bossDef.id, 128, 88, bHp, bHp, false, true, firstVisit);
-          if (firstVisit) SoundSystem.playEnemySpawn();
+          const spawnIn = firstVisit && !saved;
+          const hp = saved ? Math.min(saved.hp, bHp) : bHp;
+          this.spawnEnemyEntity('boss', bossDef.id, saved?.x ?? 128, saved?.y ?? 88, hp, bHp, false, true, spawnIn);
+          if (spawnIn) SoundSystem.playEnemySpawn();
           this.ui.showToast(`${bossDef.name}: ${bossDef.subtitle}`, '#ff75c3');
-          SoundSystem.setMusicTrack('boss');
+          if (this.levelIndex === 6) {
+            this.activeEnemies.find((e) => e.defId === 'nyarlathotep')?.sprite.setScale(2.1);
+            SoundSystem.setMusicTrack('nyar_boss');
+            SoundSystem.startBossEvilLaughLoop();
+          } else {
+            SoundSystem.setMusicTrack('boss');
+          }
         }
       } else {
         this.spawnExitPortal();
@@ -7516,18 +7562,28 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
+  // A teammate not heard from yet (a new floor starts with none) counts as standing
+  private anyTeammateStanding(): boolean {
+    return Array.from(net.players.keys()).some((id) => id !== this.playerState.id && !this.remotePlayers.get(id)?.downed);
+  }
+
+  // Downed players aren't waited for
+  private areLivingPlayersInRoom(gx: number, gy: number): boolean {
+    if (!this.playerState.downed && (this.playerState.gx !== gx || this.playerState.gy !== gy)) return false;
+    return Array.from(this.remotePlayers).every(([id, p]) => !net.players.has(id) || p.downed || (p.gx === gx && p.gy === gy));
+  }
+
   private tryAdvanceLevel(forceAdminSkip = false): void {
     if (this.transitioningLevel) return;
-    if (net.mode === 'client' && !forceAdminSkip) {
-      this.ui.showToast('Waiting for host at portal...', '#66ffd9');
-      return;
-    }
-    if (net.mode === 'host' && !forceAdminSkip) {
-      const allInBoss = Array.from(this.remotePlayers.values())
-        .filter((p) => !p.downed)
-        .every((p) => p.gx === 5 && p.gy === 2);
-      if (!allInBoss) {
+    if (net.mode !== 'solo' && !forceAdminSkip) {
+      const { gx, gy } = this.currentRoom;
+      if (!this.areLivingPlayersInRoom(gx, gy)) {
         this.ui.showToast('Waiting for teammates in Boss Room!', '#ffe066');
+        return;
+      }
+      // Anyone alive can take the portal; the host is the one that changes the floor
+      if (net.mode === 'client') {
+        net.broadcastInteract({ peerId: this.playerState.id, gx, gy, kind: 'portal' });
         return;
       }
     }
@@ -7863,11 +7919,12 @@ export class GameScene extends Phaser.Scene {
         enemiesDefeated: this.totalEnemiesDefeated,
       });
     } else {
+      // A downed player stops being the room authority, so leaving to spectate would no longer save the room
+      if (this.isRoomAuthority()) this.saveRoomEnemies();
       this.playerState.downed = true;
       this.playerState.downedTimerMs = 20000;
       this.playerSprite.setFrame(5).setDepth(3);
-      const anyAlive = Array.from(this.remotePlayers.values()).some((p) => !p.downed);
-      if (!anyAlive) {
+      if (!this.anyTeammateStanding()) {
         net.broadcastPlayerState(this.playerState);
         net.broadcastInteract({
           peerId: this.playerState.id,
@@ -8763,8 +8820,7 @@ export class GameScene extends Phaser.Scene {
         }
         return;
       }
-      const anyAlive = Array.from(this.remotePlayers.values()).some((p) => !p.downed);
-      if (!anyAlive) {
+      if (!this.anyTeammateStanding()) {
         this.triggerGameOver(false);
         return;
       }
@@ -15357,7 +15413,10 @@ export class GameScene extends Phaser.Scene {
                       hp: e.hp,
                       alive: e.hp > 0,
                     }))
-                  : r.enemies.map((e) => ({ uid: e.uid, x: e.x, y: e.y, hp: e.hp, alive: e.alive })),
+                  : [
+                      ...r.enemies.map((e) => ({ uid: e.uid, x: e.x, y: e.y, hp: e.hp, alive: e.alive })),
+                      ...(r.bossState && !r.bossDefeated ? [{ uid: 'boss', ...r.bossState, alive: true }] : []),
+                    ],
               loot: r.loot.map((l) => ({
                 uid: l.uid,
                 kind: l.kind,

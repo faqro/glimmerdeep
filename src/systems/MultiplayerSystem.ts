@@ -174,6 +174,7 @@ export interface NetInteractEvent {
     | 'enemy_hit'
     | 'pillar_use'
     | 'boss_summon'
+    | 'portal'
     | 'game_over'
     | 'enemy_move'
     | 'spike'
