@@ -177,7 +177,10 @@ export interface NetInteractEvent {
     | 'game_over'
     | 'enemy_move'
     | 'spike'
-    | 'anvil_use';
+    | 'anvil_use'
+    // Shared puzzle / hidden room state (targetId says which part; uses carries the full value)
+    | 'puzzle'
+    | 'secret';
   targetId?: string;
   lootKind?: 'shard' | 'item' | 'heart' | 'chest';
   amount?: number;
@@ -237,6 +240,7 @@ export interface NetWorldSync {
     secretRevealed: boolean;
     bossDefeated?: boolean;
     puzzleSolved?: boolean;
+    anvilUsed?: boolean;
     puzzleMirrors?: Array<{ id: string; orientation: 'slash' | 'backslash' }>;
     puzzleBlocks?: Array<{ id: string; tx: number; ty: number }>;
     brokenCrates?: string[];

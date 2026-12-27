@@ -78,7 +78,7 @@ export const CONSUMABLES: Record<string, ConsumableDef> = {
     id: 'syringe',
     name: 'Syringe',
     rarity: 'common',
-    description: 'Shoot to heal an ally 1.5 hearts (solo: heals self).',
+    description: 'Shoot to heal an ally 1.5 hearts (alone: heals self).',
     maxUses: 1,
     iconKey: 'item_syringe',
     price: 12,

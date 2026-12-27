@@ -389,6 +389,13 @@ export class GameScene extends Phaser.Scene {
     }
   >();
   private disconnectedPlayers = new Map<string, { levelIndex: number; snapshot: PlayerStateSnapshot }>();
+  // Teammates' starlight wards, Black Staff skeletons and Haunter's Eye beams (their game runs them; these are just drawn)
+  private remoteWards = new Map<string, Phaser.GameObjects.Arc>();
+  private remoteSkeletons = new Map<string, { pos: number[]; sprites: Phaser.GameObjects.Sprite[] }>();
+  private remoteBeams = new Map<
+    string,
+    { msLeft: number; angle: number; shownAngle: number; range: number; fxMs: number; gfx: Phaser.GameObjects.Graphics }
+  >();
 
   private wallGroup!: Phaser.Physics.Arcade.StaticGroup;
   private crateGroup!: Phaser.Physics.Arcade.StaticGroup;
@@ -610,6 +617,7 @@ export class GameScene extends Phaser.Scene {
   private netSyncTimerMs = 0;
   private worldSyncTimerMs = 0;
   private plateCooldownMs = 0;
+  private plateHeldId: string | null = null;
   private blockPushCooldownMs = 0;
   private giantStompCooldownMs = 0;
   private giantStepShakeCooldownMs = 0;
@@ -711,6 +719,9 @@ export class GameScene extends Phaser.Scene {
     this.remotePlayers.clear();
     this.remotePlayerLastDirectAt.clear();
     this.remoteHitFlashMs.clear();
+    this.remoteWards.clear();
+    this.remoteSkeletons.clear();
+    this.remoteBeams.clear();
     this.remoteSprites.clear();
     this.disconnectedPlayers.clear();
     this.spectateTargetId = null;
@@ -1389,7 +1400,8 @@ export class GameScene extends Phaser.Scene {
       if (net.players.has(peerId)) {
         const now = performance.now();
         this.noteRemoteHpDrop(peerId, state);
-        const { projectiles: peerShots, ...snapshot } = state;
+        const { projectiles: peerShots, skeletons, ...snapshot } = state;
+        if (skeletons) this.remoteSkeletons.set(peerId, { pos: skeletons, sprites: this.remoteSkeletons.get(peerId)?.sprites ?? [] });
         this.remotePlayers.set(peerId, { ...snapshot, id: peerId });
         if (peerShots) this.applyPeerProjectiles(peerId, state);
         this.remotePlayerLastDirectAt.set(peerId, now);
@@ -1698,6 +1710,18 @@ export class GameScene extends Phaser.Scene {
             this.checkBlockPuzzleSolved();
           }
         }
+      } else if (ev.kind === 'puzzle' && ev.targetId) {
+        const targetRoom = this.floor.rooms[ev.gy]?.[ev.gx];
+        if (targetRoom) this.applyRemotePuzzle(targetRoom, ev.targetId, ev.uses ?? 0);
+      } else if (ev.kind === 'secret') {
+        const targetRoom = this.floor.rooms[ev.gy]?.[ev.gx];
+        if (!targetRoom) return;
+        if (ev.targetId === 'found') {
+          targetRoom.visited = true;
+        } else if (!targetRoom.secretRevealed) {
+          targetRoom.secretRevealed = true;
+          if (targetRoom === this.currentRoom) this.rebuildForOpenedWall();
+        }
       } else if (ev.kind === 'block_reset') {
         const targetRoom = this.floor.rooms[ev.gy]?.[ev.gx];
         if (targetRoom?.puzzleBlock) {
@@ -1754,8 +1778,11 @@ export class GameScene extends Phaser.Scene {
         const prevSecret = r.secretRevealed;
         const prevBoss = r.bossDefeated;
         r.visited = r.visited || rs.visited;
-        r.secretRevealed = rs.secretRevealed;
-        r.puzzleSolved = rs.puzzleSolved;
+        // Only ever set: a teammate's solve or opened wall may not have reached the host yet
+        r.secretRevealed = r.secretRevealed || rs.secretRevealed;
+        r.puzzleSolved = r.puzzleSolved || rs.puzzleSolved;
+        r.anvilUsed = r.anvilUsed || rs.anvilUsed;
+        if (r.anvilUsed && r.gx === this.currentRoom.gx && r.gy === this.currentRoom.gy) this.specialObjs.anvil?.setAlpha(0.45);
         if (!isSelfAuthorityInRoom) {
           r.cleared = rs.cleared;
           r.doorsLocked = this.levelIndex === 6 && r.type === 'boss' ? true : rs.doorsLocked;
@@ -1870,7 +1897,9 @@ export class GameScene extends Phaser.Scene {
               SoundSystem.setMusicTrack(this.getNormalMusicTrack());
             }
           }
-          if (prevLocked !== r.doorsLocked || prevSecret !== r.secretRevealed) {
+          if (prevSecret !== r.secretRevealed) {
+            this.rebuildForOpenedWall();
+          } else if (prevLocked !== r.doorsLocked) {
             this.updateDoorVisuals();
             if (prevLocked && !r.doorsLocked) SoundSystem.playUnlock();
           }
@@ -2272,6 +2301,7 @@ export class GameScene extends Phaser.Scene {
     this.respawnAnimMs = 0;
     this.remoteReviveAnimUntil.clear();
     this.simonPlaying = false;
+    this.plateHeldId = null;
     this.specialObjs = { plates: [], mirrors: [], blocks: [], blockGoals: [], lights: [], simonRunes: [] };
 
     const room = this.floor.rooms[gy][gx];
@@ -2279,6 +2309,8 @@ export class GameScene extends Phaser.Scene {
     this.syncAnvilDoors();
     const firstVisit = !room.visited;
     room.visited = true;
+    // A hidden room someone walks into shows on everyone's map
+    if (firstVisit && room.type === 'secret' && !isSpectating) this.broadcastSecret(room, 'found');
 
     this.roomEntryGraceMs = ROOM_ENTRY_GRACE_MS;
     this.invulnMs = Math.max(this.invulnMs, ROOM_ENTRY_GRACE_MS);
@@ -2369,7 +2401,10 @@ export class GameScene extends Phaser.Scene {
       for (let ry = 0; ry < 6; ry++) {
         for (let rx = 0; rx < 6; rx++) {
           const sr = this.floor.rooms[ry]?.[rx];
-          if (sr && sr.type === 'secret') sr.secretRevealed = true;
+          if (sr && sr.type === 'secret' && !sr.secretRevealed) {
+            sr.secretRevealed = true;
+            this.broadcastSecret(sr, 'wall');
+          }
         }
       }
     }
@@ -4796,6 +4831,13 @@ export class GameScene extends Phaser.Scene {
     return false;
   }
 
+  // The syringe is only thrown when another living player shares the room; otherwise it heals its user
+  private hasLivingAllyInRoom(): boolean {
+    if (localCoopSession.active && this.localPlayers.some((lp) => lp.state.id !== this.playerState.id && !lp.state.downed)) return true;
+    return net.mode !== 'solo' && Array.from(this.remotePlayers).some(([id, p]) =>
+      net.players.has(id) && !p.downed && p.gx === this.currentRoom.gx && p.gy === this.currentRoom.gy);
+  }
+
   private useConsumable(slotIdx: number): void {
     const item = this.playerState.inventory[slotIdx];
     if (!item || item.category !== 'consumable') return;
@@ -4812,7 +4854,7 @@ export class GameScene extends Phaser.Scene {
       this.ui.showToast(`+${heal} HP!`, '#ff5d8f');
     } else if (item.id === 'syringe') {
       const heal = Math.round(3 * modMult);
-      if (net.mode === 'solo' && !localCoopSession.active) {
+      if (!this.hasLivingAllyInRoom()) {
         this.playerState.hp = Math.min(this.playerState.maxHp, this.playerState.hp + heal);
         SoundSystem.playHeal();
         this.spawnParticles(this.playerSprite.x, this.playerSprite.y, 0x66ffd9, 8);
@@ -5697,11 +5739,24 @@ export class GameScene extends Phaser.Scene {
   private tryOpenAdjacentSecretWall(x: number, y: number): boolean {
     if (!this.isNearClosedSecretWall(x, y)) return false;
     this.currentRoom.secretRevealed = true;
+    this.broadcastSecret(this.currentRoom, 'wall');
     SoundSystem.playUnlock();
     this.spawnParticles(x, y, 0xffe066, 12);
     this.ui.showToast('Secret passage opened!', '#ffe066');
     this.loadRoom(this.currentRoom.gx, this.currentRoom.gy, this.playerSprite.x, this.playerSprite.y);
     return true;
+  }
+
+  private broadcastSecret(room: RoomData, what: 'wall' | 'found'): void {
+    if (net.mode === 'solo') return;
+    net.broadcastInteract({ peerId: this.playerState.id, gx: room.gx, gy: room.gy, kind: 'secret', targetId: what });
+  }
+
+  // Rebuilds the current room so a wall a teammate opened becomes a doorway
+  private rebuildForOpenedWall(): void {
+    SoundSystem.playUnlock();
+    this.ui.showToast('Secret passage opened!', '#ffe066');
+    this.loadRoom(this.currentRoom.gx, this.currentRoom.gy, this.playerSprite.x, this.playerSprite.y, this.playerState.downed);
   }
 
   private useWanderingEyeWallBreak(slotIdx: number): boolean {
@@ -5719,11 +5774,23 @@ export class GameScene extends Phaser.Scene {
     return true;
   }
 
-  // One ~100ms pulse of an ally's flamethrower / prism beam, repeated by the owner's broadcastHeldWeapon while the button is held
-  private spawnRemoteHeldWeaponFx(x: number, y: number, angle: number, style: 'flamethrower' | 'beam_prism', range: number): void {
+  // One ~100ms pulse of an ally's flamethrower / prism beam, repeated by the owner's broadcastHeldWeapon while the button is held.
+  // The beam stays lit between pulses so it reads as one continuous laser.
+  private spawnRemoteHeldWeaponFx(x: number, y: number, angle: number, style: 'flamethrower' | 'beam_prism', range: number, ownerId: string): void {
+    if (style === 'beam_prism') {
+      const beam = this.remoteBeams.get(ownerId);
+      if (beam?.gfx.active) {
+        beam.msLeft = 300;
+        beam.angle = angle;
+      } else {
+        SoundSystem.playLaserPowerup();
+        this.remoteBeams.set(ownerId, { msLeft: 300, angle, shownAngle: angle, range, fxMs: 0, gfx: this.add.graphics().setDepth(12) });
+      }
+      return;
+    }
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
-    const step = style === 'flamethrower' ? 4 : 3;
+    const step = 4;
     let reach = range;
     const walls = (this.wallGroup.getChildren() as Phaser.GameObjects.Rectangle[]).filter((wl) => wl.active);
     for (let d = 8; d <= range; d += step) {
@@ -5737,26 +5804,6 @@ export class GameScene extends Phaser.Scene {
         reach = d;
         break;
       }
-    }
-
-    if (style === 'beam_prism') {
-      const endX = x + cos * reach;
-      const endY = y + sin * reach;
-      const gfx = this.add.graphics().setDepth(12);
-      this.roomGroup.add(gfx);
-      gfx.lineStyle(9, 0xff8c1a, 0.32);
-      gfx.lineBetween(x, y, endX, endY);
-      gfx.lineStyle(4.8, 0xffe066, 0.85);
-      gfx.lineBetween(x, y, endX, endY);
-      gfx.lineStyle(2.1, 0xffffff, 1);
-      gfx.lineBetween(x, y, endX, endY);
-      gfx.fillStyle(0xffe066, 0.8);
-      gfx.fillCircle(endX, endY, 5.25);
-      gfx.fillStyle(0xffffff, 1);
-      gfx.fillCircle(endX, endY, 2.7);
-      this.spawnFireParticles(endX, endY, 1);
-      this.tweens.add({ targets: gfx, alpha: 0, duration: 130, onComplete: () => gfx.destroy() });
-      return;
     }
 
     const flameColors = [0xff4500, 0xff6b35, 0xff9f1c, 0xffe066];
@@ -5825,7 +5872,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (!isLocal && w && (w.style === 'flamethrower' || w.style === 'beam_prism')) {
-      this.spawnRemoteHeldWeaponFx(x, y, angle, w.style, w.range);
+      this.spawnRemoteHeldWeaponFx(x, y, angle, w.style, w.range, ownerId);
       return;
     }
     if (weaponId === 'frost_needle' && w) {
@@ -7174,6 +7221,7 @@ export class GameScene extends Phaser.Scene {
             }
           }
           SoundSystem.playPickup();
+          this.broadcastPuzzle('lights', this.currentRoom.puzzleLights.reduce((m, c) => (c.lit ? m | (1 << (c.gy * 3 + c.gx)) : m), 0));
           if (this.currentRoom.puzzleLights.every((c) => c.lit)) {
             this.solvePuzzle('Runes aligned! Secret unlocked!');
           }
@@ -7194,6 +7242,7 @@ export class GameScene extends Phaser.Scene {
         this.specialObjs.simonCenter &&
         Phaser.Math.Distance.Between(px, py, this.specialObjs.simonCenter.x, this.specialObjs.simonCenter.y) < 20
       ) {
+        this.broadcastPuzzle('simon_play');
         this.playSimonSequence();
         return;
       }
@@ -7205,6 +7254,7 @@ export class GameScene extends Phaser.Scene {
           });
           if (simon.sequence[simon.progress] === rVis.idx) {
             simon.progress++;
+            this.broadcastPuzzle('simon', simon.progress);
             SoundSystem.playPickup();
             this.spawnParticles(rVis.x, rVis.y, rVis.color, 6);
             if (simon.progress >= simon.sequence.length) {
@@ -7214,6 +7264,7 @@ export class GameScene extends Phaser.Scene {
             }
           } else {
             simon.progress = 0;
+            this.broadcastPuzzle('simon', 0);
             SoundSystem.playHit();
             this.ui.showToast(`Wrong rune! Center [${getControlActionText('interact')}] to replay`, '#ff5d8f');
           }
@@ -8150,6 +8201,7 @@ export class GameScene extends Phaser.Scene {
 
   update(time: number, delta: number): void {
     if (this.remoteLances.size > 0) this.updateRemoteLances(delta);
+    if (this.remoteBeams.size > 0) this.updateRemoteBeams(delta);
     if (this.fakeNpcs && !this.paused && !this.transitioningLevel && !this.ui.isOverlayOpen()) {
       this.fakeNpcs.update(delta);
     }
@@ -9414,6 +9466,103 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  private drawHeldBeam(gfx: Phaser.GameObjects.Graphics, startX: number, startY: number, endX: number, endY: number): void {
+    gfx.lineStyle(9, 0xff8c1a, 0.32);
+    gfx.lineBetween(startX, startY, endX, endY);
+    gfx.lineStyle(4.8, 0xffe066, 0.85);
+    gfx.lineBetween(startX, startY, endX, endY);
+    gfx.lineStyle(2.1, 0xffffff, 1);
+    gfx.lineBetween(startX, startY, endX, endY);
+    gfx.fillStyle(0xffe066, 0.8);
+    gfx.fillCircle(endX, endY, 5.25);
+    gfx.fillStyle(0xffffff, 1);
+    gfx.fillCircle(endX, endY, 2.7);
+  }
+
+  private updateRemoteBeams(delta: number): void {
+    for (const [id, b] of this.remoteBeams) {
+      b.msLeft -= delta;
+      const owner = this.remoteSprites.get(id)?.sprite ?? this.fakeNpcs?.getSprite(id);
+      if (b.msLeft <= 0 || !owner?.active || !b.gfx.active) {
+        b.gfx.destroy();
+        this.remoteBeams.delete(id);
+        continue;
+      }
+      b.shownAngle = Phaser.Math.Angle.RotateTo(b.shownAngle, b.angle, delta * 0.012);
+      const cos = Math.cos(b.shownAngle);
+      const sin = Math.sin(b.shownAngle);
+      // Stops where the owner's beam would: walls, crates, room edges and enemies
+      const solids = [
+        ...(this.wallGroup.getChildren() as Phaser.GameObjects.Rectangle[]),
+        ...(this.crateGroup.getChildren() as Phaser.Physics.Arcade.Sprite[]),
+      ].filter((s) => s.active);
+      let dist = 8;
+      for (; dist < b.range; dist += 3) {
+        const px = owner.x + cos * dist;
+        const py = owner.y + sin * dist;
+        if (px < 17 || px > this.roomWidthPx - 17 || py < 17 || py > this.roomHeightPx - 17) break;
+        if (solids.some((s) => Math.abs(px - s.x) < 8.5 && Math.abs(py - s.y) < 8.5)) break;
+        if (this.activeEnemies.some((e) => e.sprite.active && Phaser.Math.Distance.Between(px, py, e.sprite.x, e.sprite.y) < (e.isBoss ? 14 : 9))) break;
+      }
+      const endX = owner.x + cos * dist;
+      const endY = owner.y + sin * dist;
+      b.gfx.clear();
+      this.drawHeldBeam(b.gfx, owner.x, owner.y, endX, endY);
+      b.fxMs += delta;
+      if (b.fxMs >= 95) {
+        b.fxMs = 0;
+        this.spawnFireParticles(endX, endY, 1);
+      }
+    }
+  }
+
+  private updateRemoteExtras(delta: number): void {
+    const frame = Math.floor(this.time.now / 200) % 2;
+    const lerp = 1 - Math.exp(-delta * 0.022);
+    for (const [peerId, st] of this.remotePlayers) {
+      const vis = this.remoteSprites.get(peerId);
+      const sameRoom = st.gx === this.currentRoom.gx && st.gy === this.currentRoom.gy;
+      const warded = sameRoom && !!vis && !st.downed && StatusEffectManager.has(st.statusEffects, 'starward');
+      let ward = this.remoteWards.get(peerId);
+      if (warded && !ward?.active) {
+        ward = this.add.circle(vis.sprite.x, vis.sprite.y, 13, 0x6ef3ff, 0.12).setStrokeStyle(1, 0x6ef3ff, 0.85).setDepth(11);
+        this.remoteWards.set(peerId, ward);
+      }
+      if (ward?.active) {
+        ward.setVisible(warded);
+        if (warded) ward.setPosition(vis.sprite.x, vis.sprite.y);
+      }
+
+      const sk = this.remoteSkeletons.get(peerId);
+      if (!sk) continue;
+      const count = sameRoom ? sk.pos.length >> 1 : 0;
+      while (sk.sprites.length > count) sk.sprites.pop()?.destroy();
+      for (let i = 0; i < count; i++) {
+        const x = sk.pos[i * 2];
+        const y = sk.pos[i * 2 + 1];
+        let sp = sk.sprites[i];
+        if (!sp?.active) {
+          sp = this.add.sprite(x, y, 'ally_skeleton', 0).setDepth(9);
+          sk.sprites[i] = sp;
+        } else {
+          if (Math.abs(x - sp.x) > 1) sp.setFlipX(x < sp.x);
+          sp.setPosition(Phaser.Math.Linear(sp.x, x, lerp), Phaser.Math.Linear(sp.y, y, lerp));
+        }
+        sp.setFrame(frame);
+      }
+    }
+    for (const [peerId, ward] of this.remoteWards) {
+      if (this.remotePlayers.has(peerId)) continue;
+      ward.destroy();
+      this.remoteWards.delete(peerId);
+    }
+    for (const [peerId, sk] of this.remoteSkeletons) {
+      if (this.remotePlayers.has(peerId)) continue;
+      for (const sp of sk.sprites) sp.destroy();
+      this.remoteSkeletons.delete(peerId);
+    }
+  }
+
   private updateBeamWeapon(delta: number): void {
     const isLocalCoopActor = Boolean(this.activeLocalActor);
     if (!isLocalCoopActor) {
@@ -9537,16 +9686,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // Draw continuous solid glowing beam
-    this.beamGfx.lineStyle(9, 0xff8c1a, 0.32);
-    this.beamGfx.lineBetween(startX, startY, endX, endY);
-    this.beamGfx.lineStyle(4.8, 0xffe066, 0.85);
-    this.beamGfx.lineBetween(startX, startY, endX, endY);
-    this.beamGfx.lineStyle(2.1, 0xffffff, 1);
-    this.beamGfx.lineBetween(startX, startY, endX, endY);
-    this.beamGfx.fillStyle(0xffe066, 0.8);
-    this.beamGfx.fillCircle(endX, endY, 5.25);
-    this.beamGfx.fillStyle(0xffffff, 1);
-    this.beamGfx.fillCircle(endX, endY, 2.7);
+    this.drawHeldBeam(this.beamGfx, startX, startY, endX, endY);
 
     this.beamFxAccumMs += delta;
     if (this.beamFxAccumMs >= 95) {
@@ -13954,7 +14094,13 @@ export class GameScene extends Phaser.Scene {
           : [];
     if (actors.length === 0) return;
 
+    // A teammate reset the plates under this player: ignore that plate until they step off it
+    if (this.plateHeldId && !this.specialObjs.plates.some((sp) => sp.id === this.plateHeldId && actors.some((a) => Phaser.Math.Distance.Between(a.x, a.y, sp.x, sp.y) < 12))) {
+      this.plateHeldId = null;
+    }
+
     for (const sp of this.specialObjs.plates) {
+      if (sp.id === this.plateHeldId) continue;
       if (actors.some((actor) => Phaser.Math.Distance.Between(actor.x, actor.y, sp.x, sp.y) < 12)) {
         const model = plates.find((p) => p.id === sp.id);
         if (!model || model.activated) continue;
@@ -13965,6 +14111,7 @@ export class GameScene extends Phaser.Scene {
           model.activated = true;
           sp.sprite.setTexture('obj_plate_lit');
           SoundSystem.playPickup();
+          this.broadcastPuzzle('plates', this.plateMask(plates));
           if (plates.every((p) => p.activated)) {
             this.solvePuzzle('Puzzle solved!');
           }
@@ -13974,34 +14121,100 @@ export class GameScene extends Phaser.Scene {
           for (const s of this.specialObjs.plates) s.sprite.setTexture('obj_plate');
           SoundSystem.playHit();
           this.ui.showToast(`Wrong order! Step 1 -> ... -> ${plates.length}`, '#ff5d8f');
+          // Online, a player left standing there mustn't keep resetting everyone's progress
+          if (net.mode !== 'solo') this.plateHeldId = sp.id;
+          this.broadcastPuzzle('plates', 0);
         }
         break;
       }
     }
   }
 
+  private plateMask(plates: NonNullable<RoomData['puzzlePlates']>): number {
+    return plates.reduce((m, p) => (p.activated ? m | (1 << (p.order - 1)) : m), 0);
+  }
+
+  private broadcastPuzzle(part: 'solved' | 'plates' | 'lights' | 'simon' | 'simon_play', value = 0): void {
+    if (net.mode === 'solo') return;
+    net.broadcastInteract({
+      peerId: this.playerState.id,
+      gx: this.currentRoom.gx,
+      gy: this.currentRoom.gy,
+      kind: 'puzzle',
+      targetId: part,
+      uses: value,
+    });
+  }
+
+  // A teammate's puzzle progress. Values are the full state, so a missed step is repaired by the next one.
+  private applyRemotePuzzle(room: RoomData, part: string, value: number): void {
+    if (room.puzzleSolved) return;
+    const here = room === this.currentRoom;
+    if (part === 'solved') {
+      for (const p of room.puzzlePlates ?? []) p.activated = true;
+      for (const c of room.puzzleLights ?? []) c.lit = true;
+      this.markPuzzleSolved(room, 'A teammate solved the puzzle!');
+    } else if (part === 'plates') {
+      for (const p of room.puzzlePlates ?? []) p.activated = (value & (1 << (p.order - 1))) !== 0;
+      if (here) {
+        const under = this.specialObjs.plates.find((sp) => Phaser.Math.Distance.Between(this.playerSprite.x, this.playerSprite.y, sp.x, sp.y) < 12);
+        if (under && value === 0) this.plateHeldId = under.id;
+      }
+    } else if (part === 'lights') {
+      for (const c of room.puzzleLights ?? []) c.lit = (value & (1 << (c.gy * 3 + c.gx))) !== 0;
+    } else if (part === 'simon' && room.puzzleSimon) {
+      room.puzzleSimon.progress = value;
+    } else if (part === 'simon_play' && room.puzzleSimon) {
+      if (here) this.playSimonSequence();
+      else room.puzzleSimon.progress = 0;
+    }
+    if (here) this.refreshPuzzleVisuals();
+  }
+
+  private refreshPuzzleVisuals(): void {
+    for (const sp of this.specialObjs.plates) {
+      const model = this.currentRoom.puzzlePlates?.find((p) => p.id === sp.id);
+      if (model) sp.sprite.setTexture(model.activated ? 'obj_plate_lit' : 'obj_plate');
+    }
+    for (const vis of this.specialObjs.lights) {
+      const cell = this.currentRoom.puzzleLights?.find((c) => c.id === vis.id);
+      if (cell) vis.sprite.setTexture(cell.lit ? 'obj_plate_lit' : 'obj_plate');
+    }
+  }
+
   private solvePuzzle(message: string): void {
     if (this.currentRoom.puzzleSolved) return;
-    this.currentRoom.puzzleSolved = true;
-    this.currentRoom.cleared = true;
-    SoundSystem.playPuzzleSuccess();
-    this.ui.showToast(message, '#66ffd9');
-    if (net.mode !== 'client') {
-      const rng = new SeededRandom((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
-      if (this.currentRoom.type === 'secret') {
-        const chestItemId = rollSecretChestItemId(rng);
-        this.spawnRoomLoot(`sec_chest_${Date.now()}`, 'chest', 88, 88, chestItemId);
-        const secretShardA = scaleShardAmount(5);
-        const secretShardB = scaleShardAmount(5);
-        this.spawnRoomLoot(`sec_shard_${Date.now()}_1`, 'shard', 64, 88, undefined, secretShardA);
-        this.spawnRoomLoot(`sec_shard_${Date.now()}_2`, 'shard', 112, 88, undefined, secretShardB);
-      } else {
-        const itemId =
-          this.isTutorial && this.currentRoom.tutorialStep === 6
-            ? 'star_bomb'
-            : rollRandomItemId(rng);
-        this.spawnRoomLoot(`puz_${Date.now()}`, 'item', 88, 88, itemId);
+    this.broadcastPuzzle('solved');
+    this.markPuzzleSolved(this.currentRoom, message);
+  }
+
+  // Shared by the local solver and a teammate's message; only the host (or solo) spawns the one reward
+  private markPuzzleSolved(room: RoomData, message: string): void {
+    if (room.puzzleSolved) return;
+    room.puzzleSolved = true;
+    room.cleared = true;
+    if (room === this.currentRoom) {
+      SoundSystem.playPuzzleSuccess();
+      this.ui.showToast(message, '#66ffd9');
+    }
+    if (net.mode === 'client') return;
+
+    const drop = (uid: string, kind: 'shard' | 'item' | 'chest', x: number, itemId?: string, amount?: number) => {
+      if (room === this.currentRoom) {
+        this.spawnRoomLoot(uid, kind, x, 88, itemId, amount);
+        return;
       }
+      room.loot.push({ uid, kind, x, y: 88, itemId, amount, collected: false });
+      net.broadcastInteract({ peerId: this.playerState.id, gx: room.gx, gy: room.gy, kind: 'drop', targetId: uid, lootKind: kind, itemId, amount, x, y: 88 });
+    };
+    const rng = new SeededRandom((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0);
+    if (room.type === 'secret') {
+      drop(`sec_chest_${Date.now()}`, 'chest', 88, rollSecretChestItemId(rng));
+      drop(`sec_shard_${Date.now()}_1`, 'shard', 64, undefined, scaleShardAmount(5));
+      drop(`sec_shard_${Date.now()}_2`, 'shard', 112, undefined, scaleShardAmount(5));
+    } else {
+      const itemId = this.isTutorial && room.tutorialStep === 6 ? 'star_bomb' : rollRandomItemId(rng);
+      drop(`puz_${Date.now()}`, 'item', 88, itemId);
     }
   }
 
@@ -15053,10 +15266,18 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    this.updateRemoteExtras(delta);
+
     this.netSyncTimerMs += delta;
     if (this.netSyncTimerMs >= 45) {
       this.netSyncTimerMs = 0;
-      net.broadcastPlayerState({ ...this.playerState, projectiles: this.getOwnProjectilesForSync() });
+      net.broadcastPlayerState({
+        ...this.playerState,
+        projectiles: this.getOwnProjectilesForSync(),
+        skeletons: this.summonedSkeletons
+          .filter((s) => s.sprite.active && s.ownerId === this.playerState.id)
+          .flatMap((s) => [Math.round(s.sprite.x), Math.round(s.sprite.y)]),
+      });
 
       if (this.isRoomAuthority()) {
         net.broadcastRoomSync({
@@ -15122,6 +15343,7 @@ export class GameScene extends Phaser.Scene {
               secretRevealed: r.secretRevealed,
               bossDefeated: r.bossDefeated,
               puzzleSolved: r.puzzleSolved,
+              anvilUsed: r.anvilUsed,
               puzzleMirrors: r.puzzleBeam?.mirrors.map((m) => ({ id: m.id, orientation: m.orientation })),
               puzzleBlocks: r.puzzleBlock?.blocks.map((b) => ({ id: b.id, tx: b.tx, ty: b.ty })),
               brokenCrates: r.brokenCrates,

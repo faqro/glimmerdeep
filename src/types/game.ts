@@ -362,6 +362,8 @@ export interface PlayerStateSnapshot {
   flipX: boolean;
   // Only present on the live 45ms broadcasts: the sender's own player-owned projectiles, so every peer can draw them (never stored in remotePlayers)
   projectiles?: SyncedProjectile[];
+  // Also only on live broadcasts: the sender's Black Staff skeletons as x, y pairs
+  skeletons?: number[];
 }
 
 export type GameMode = 'solo' | 'host' | 'client';

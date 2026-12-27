@@ -125,11 +125,14 @@ const MAX_LITE_SHOTS = 16;
 // Fields at the receiver's defaults are left out too. `t` (the sender's clock, ms) lets the receiver drop old states.
 export function trimPlayerState(s: Obj, t: number, shots = false): Obj {
   const o: Obj = { lite: 1, t: Math.round(t) };
-  if (shots) o.projectiles = trimShots(list(s.projectiles).slice(0, MAX_LITE_SHOTS));
+  if (shots) {
+    o.projectiles = trimShots(list(s.projectiles).slice(0, MAX_LITE_SHOTS));
+    if (Array.isArray(s.skeletons)) o.skeletons = s.skeletons;
+  }
   if (Array.isArray(s.inventory)) o.held = s.inventory.filter(Boolean).length; // boss supply drops count held items
-  keepInt(s, o, ['gx', 'gy', 'x', 'y']);
+  keepInt(s, o, ['gx', 'gy', 'x', 'y', 'vgx', 'vgy']);
   keepInt(s, o, ['vx', 'vy', 'downedTimerMs'], true);
-  keep(s, o, ['hp', 'maxHp']);
+  keep(s, o, ['hp', 'maxHp', 'shield']);
   keepTrue(s, o, ['downed', 'dodging', 'flipX']);
   if (s.animState !== undefined && s.animState !== 'idle') o.animState = s.animState;
   const effects = list(s.statusEffects).map((e) => {
@@ -241,11 +244,12 @@ export class LiteSender {
     return p;
   }
 
-  seePlayerState(peerId: string, state: { gx?: number; gy?: number }, now: number): void {
+  seePlayerState(peerId: string, state: { gx?: number; gy?: number; vgx?: number; vgy?: number }, now: number): void {
     const p = this.peer(peerId);
     p.heardAt = now;
-    const gx = state.gx ?? -1;
-    const gy = state.gy ?? -1;
+    // A downed player watching another room sends it as vgx / vgy: feed that room
+    const gx = state.vgx ?? state.gx ?? -1;
+    const gy = state.vgy ?? state.gy ?? -1;
     if (gx !== p.gx || gy !== p.gy) {
       p.gx = gx;
       p.gy = gy;
@@ -264,7 +268,7 @@ export class LiteSender {
     const s = state as Obj;
     const p = this.peer(peerId);
     if (this.quiet(p, now)) return null;
-    const key = JSON.stringify([s.gx, s.gy, s.downed, s.hp]);
+    const key = JSON.stringify([s.gx, s.gy, s.downed, s.hp, s.shield]);
     const same = p.gx < 0 || (s.gx === p.gx && s.gy === p.gy);
     const interval = same ? prof.pstateMs : Math.max(prof.pstateMs, 1000);
     if (key === p.pstateKey && now - p.pstateAt < interval - SLACK_MS) return null;
