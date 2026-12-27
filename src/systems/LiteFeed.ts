@@ -119,10 +119,14 @@ function keepTrue(src: Obj, dst: Obj, keys: string[]): void {
 }
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? (v as Obj[]) : []);
 
-// Inventory and own shots are left out: a lite peer draws neither. Fields at the receiver's defaults are left out too.
-// `t` (the sender's clock, ms) lets the receiver drop states that are seconds old.
-export function trimPlayerState(s: Obj, t: number): Obj {
+const MAX_LITE_SHOTS = 16;
+
+// The inventory is left out: a lite peer doesn't draw it. Own shots only go to lite peers in the same room (`shots`).
+// Fields at the receiver's defaults are left out too. `t` (the sender's clock, ms) lets the receiver drop old states.
+export function trimPlayerState(s: Obj, t: number, shots = false): Obj {
   const o: Obj = { lite: 1, t: Math.round(t) };
+  if (shots) o.projectiles = trimShots(list(s.projectiles).slice(0, MAX_LITE_SHOTS));
+  if (Array.isArray(s.inventory)) o.held = s.inventory.filter(Boolean).length; // boss supply drops count held items
   keepInt(s, o, ['gx', 'gy', 'x', 'y']);
   keepInt(s, o, ['vx', 'vy', 'downedTimerMs'], true);
   keep(s, o, ['hp', 'maxHp']);
@@ -148,6 +152,7 @@ function trimShots(shots: unknown): Obj[] {
     keepInt(p, o, ['x', 'y']);
     keepInt(p, o, ['vx', 'vy'], true);
     keep(p, o, Object.keys(SHOT_DEFAULTS).filter((k) => p[k] !== SHOT_DEFAULTS[k]));
+    if (p.spinSpeed) keep(p, o, ['spinSpeed']);
     keepTrue(p, o, ['burns', 'rotateToVelocity', 'fromPlayer', 'starBomb']);
     return o;
   });
@@ -265,7 +270,15 @@ export class LiteSender {
     if (key === p.pstateKey && now - p.pstateAt < interval - SLACK_MS) return null;
     p.pstateKey = key;
     p.pstateAt = now;
-    return trimPlayerState(s, now);
+    return trimPlayerState(s, now, same);
+  }
+
+  // Attacks and item effects, only in the peer's room
+  attack(peerId: string, ev: object, now: number): Obj | null {
+    const s = ev as Obj;
+    const p = this.peer(peerId);
+    if (this.quiet(p, now) || (p.gx >= 0 && (s.gx !== p.gx || s.gy !== p.gy))) return null;
+    return { lite: 1, t: Math.round(now), ...(rounded(s) as Obj) };
   }
 
   // Only the room the peer is in; door / clear / enemy count changes and room entry go out at once

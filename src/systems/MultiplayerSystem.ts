@@ -608,7 +608,8 @@ export class MultiplayerSystem {
       sendFeed(worldAct, 'wsync', data, (p, prof) => this.liteFeed.worldSync(p, prof, data, performance.now()));
     this.sendRoomSyncFn = (data) =>
       sendFeed(roomSyncAct, 'rsync', data, (p, prof) => this.liteFeed.roomSync(p, prof, data, performance.now()));
-    this.sendAttackFn = (data) => sendFeed(attackAct, 'attack', data, () => null); // lite peers draw no remote attacks
+    this.sendAttackFn = (data) =>
+      sendFeed(attackAct, 'attack', data, (p) => this.liteFeed.attack(p, data, performance.now()));
     this.sendInteractFn = (data, target) => sendWithRelayFallback(interactAct, 'interact', data, target);
     this.sendPlayAgainFn = (data, target) => sendWithRelayFallback(playAgainAct, 'playagain', data, target, true);
     this.sendChatFn = (data, target) => sendWithRelayFallback(chatAct, 'chat', data, target, true);

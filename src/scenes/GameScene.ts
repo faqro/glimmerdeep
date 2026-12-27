@@ -2173,7 +2173,8 @@ export class GameScene extends Phaser.Scene {
     this.applySyncedProjectiles(this.currentRoom.gx, this.currentRoom.gy, list, peerId, inRoom);
   }
 
-  // This player's own shots for the live pstate (copies of other players' shots are theirs to send)
+  // This player's own shots for the live pstate (copies of other players' shots are theirs to send). The texture, tint and
+  // spin are what this screen shows, so a peer drawing them without the replayed attack draws the same sprite.
   private getOwnProjectilesForSync(): SyncedProjectile[] {
     return this.projectiles
       .filter((p) => p.fromPlayer && p.ownerId === this.playerState.id && !p.netSynced && !p.fromRemoteEvent && p.sprite.active)
@@ -2186,14 +2187,14 @@ export class GameScene extends Phaser.Scene {
         y: p.sprite.y,
         vx: p.vx,
         vy: p.vy,
-        color: p.color,
+        color: p.sprite.isTinted ? p.color : 0xffffff,
         fromPlayer: true,
         ownerId: p.ownerId,
         damage: p.damage,
         burns: p.burns || undefined,
-        textureKey: p.starBomb ? 'item_star_bomb' : p.textureKey,
+        textureKey: p.starBomb ? 'item_star_bomb' : p.sprite.texture.key,
         scale: p.sprite.scaleX !== 1 ? p.sprite.scaleX : undefined,
-        spinSpeed: p.spinSpeed,
+        spinSpeed: p.boomerang ? 1.1 : p.starShatter || p.starBomb ? 0.6 : p.spinSpeed,
         rotateToVelocity: p.rotateToVelocity,
         starBomb: p.starBomb || undefined,
       }));
@@ -13848,7 +13849,9 @@ export class GameScene extends Phaser.Scene {
       localCoopSession.active && this.localPlayers.length > 0
         ? this.localPlayers.filter((lp) => !lp.state.downed && hasArtifact(lp.state.inventory, 'moth_crown') !== -1)
         : [];
-    const attractSingle = !localCoopSession.active && hasArtifact(this.playerState.inventory, 'moth_crown') !== -1;
+    // A downed player spectates a teammate's room and must not collect its loot
+    const spectating = !localCoopSession.active && this.playerState.downed;
+    const attractSingle = !localCoopSession.active && !spectating && hasArtifact(this.playerState.inventory, 'moth_crown') !== -1;
 
     for (const l of this.lootObjs) {
       if (l.collected) continue;
@@ -13882,7 +13885,7 @@ export class GameScene extends Phaser.Scene {
       const cx = collector ? collector.sprite.x : px;
       const cy = collector ? collector.sprite.y : py;
       const lootDist = Phaser.Math.Distance.Between(cx, cy, l.sprite.x, l.sprite.y);
-      if (lootDist < 14 && (l.kind === 'shard' || l.kind === 'heart')) {
+      if (!spectating && lootDist < 14 && (l.kind === 'shard' || l.kind === 'heart')) {
         l.collected = true;
         l.sprite.destroy();
         const roomLoot = this.currentRoom.loot.find((rl) => rl.uid === l.uid);
@@ -14937,6 +14940,9 @@ export class GameScene extends Phaser.Scene {
     const nowPerf = performance.now();
     for (const [peerId, st] of this.remotePlayers.entries()) {
       const sameRoom = st.gx === this.currentRoom.gx && st.gy === this.currentRoom.gy;
+      // Runs out even while the player is elsewhere, so an old hit doesn't flash when you walk into their room
+      const flashMs = this.remoteHitFlashMs.get(peerId) ?? 0;
+      if (flashMs > 0) this.remoteHitFlashMs.set(peerId, flashMs - delta);
       let vis = this.remoteSprites.get(peerId);
       if (sameRoom) {
         if (!vis) {
@@ -15010,7 +15016,6 @@ export class GameScene extends Phaser.Scene {
         }
         const flashLeft = this.remoteHitFlashMs.get(peerId) ?? 0;
         if (flashLeft > 0) {
-          this.remoteHitFlashMs.set(peerId, flashLeft - delta);
           vis.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
         } else if (!st.downed && StatusEffectManager.has(st.statusEffects, 'sluggish')) {
           vis.sprite.setTint(0x55ff88).setTintMode(Phaser.TintModes.MULTIPLY);
