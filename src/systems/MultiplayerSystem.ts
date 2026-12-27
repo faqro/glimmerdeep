@@ -181,7 +181,9 @@ export interface NetInteractEvent {
     | 'anvil_use'
     // Shared puzzle / hidden room state (targetId says which part; uses carries the full value)
     | 'puzzle'
-    | 'secret';
+    | 'secret'
+    // The host sends a floor 2 wind gust through room gx, gy
+    | 'gust';
   targetId?: string;
   lootKind?: 'shard' | 'item' | 'heart' | 'chest';
   amount?: number;

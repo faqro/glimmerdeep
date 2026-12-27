@@ -133,7 +133,7 @@ export function trimPlayerState(s: Obj, t: number, shots = false): Obj {
   keepInt(s, o, ['gx', 'gy', 'x', 'y', 'vgx', 'vgy']);
   keepInt(s, o, ['vx', 'vy', 'downedTimerMs'], true);
   keep(s, o, ['hp', 'maxHp', 'shield']);
-  keepTrue(s, o, ['downed', 'dodging', 'flipX']);
+  keepTrue(s, o, ['downed', 'dodging', 'flipX', 'chilled']);
   if (s.animState !== undefined && s.animState !== 'idle') o.animState = s.animState;
   const effects = list(s.statusEffects).map((e) => {
     const t: Obj = {};

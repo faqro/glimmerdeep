@@ -105,6 +105,8 @@ const ENEMY_SPAWN_IN_MS = 500;
 // Slight orange tint on a player who is on fire.
 const BURNING_TINT = 0xffbe85;
 const ACID_BURNING_TINT = 0xc3f58a;
+// Cold blue on a player slowed by a floor 2 wind gust.
+const WIND_SLOW_TINT = 0x7dd3fc;
 // How long a spike stab holds the player in place (the spikes stay out longer than this).
 const SPIKE_PIN_MS = 250;
 // Floor 1-6 bosses each play their own, longer entrance (see updateBossSpawnIn / drawBossSpawnFx).
@@ -1500,6 +1502,8 @@ export class GameScene extends Phaser.Scene {
             }
           }
         }
+      } else if (ev.kind === 'gust') {
+        if (this.levelIndex === 1 && ev.gx === this.currentRoom.gx && ev.gy === this.currentRoom.gy) this.applyWindGust();
       } else if (ev.kind === 'heal') {
         if (ev.targetId === this.playerState.id && !this.playerState.downed) {
           const heal = ev.amount ?? 3;
@@ -8652,6 +8656,7 @@ export class GameScene extends Phaser.Scene {
     if (this.playerWindSlowMs > 0) {
       this.playerWindSlowMs = Math.max(0, this.playerWindSlowMs - delta);
     }
+    this.playerState.chilled = this.playerWindSlowMs > 0;
 
     if (this.playerHitFlashMs > 0) {
       this.playerHitFlashMs -= delta;
@@ -8678,7 +8683,7 @@ export class GameScene extends Phaser.Scene {
         this.playerWindSlowTinted = false;
       } else if (isWindSlowed) {
         if (!this.playerWindSlowTinted || this.playerSprite.tintMode !== Phaser.TintModes.MULTIPLY) {
-          this.playerSprite.setTint(0x7dd3fc).setTintMode(Phaser.TintModes.MULTIPLY);
+          this.playerSprite.setTint(WIND_SLOW_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
           this.playerWindSlowTinted = true;
           this.playerSlowTinted = false;
         }
@@ -15005,6 +15010,26 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  // A gust through the room on screen: everyone standing in it is chilled and slowed
+  private applyWindGust(): void {
+    this.spawnWindGustVisuals();
+    SoundSystem.playWindGust();
+    if (localCoopSession.active) {
+      for (const lp of this.localPlayers) {
+        if (!lp.state.downed) {
+          lp.windSlowMs = Math.max(lp.windSlowMs, 4000);
+        }
+      }
+    } else if (!this.playerState.downed) {
+      this.playerWindSlowMs = Math.max(this.playerWindSlowMs, 4000);
+    }
+    for (const e of this.activeEnemies) {
+      if (e.sprite.active) {
+        e.windSlowMs = Math.max(e.windSlowMs ?? 0, 4000);
+      }
+    }
+  }
+
   private updateFloorWeather(delta: number): void {
     this.floorWeatherElapsedMs += delta;
 
@@ -15015,24 +15040,13 @@ export class GameScene extends Phaser.Scene {
         const next = remaining - delta;
         if (next <= 0) {
           this.roomWindTimers.set(key, Phaser.Math.Between(20000, 40000));
-          if (key === curKey) {
-            this.spawnWindGustVisuals();
-            SoundSystem.playWindGust();
-            if (localCoopSession.active) {
-              for (const lp of this.localPlayers) {
-                if (!lp.state.downed) {
-                  lp.windSlowMs = Math.max(lp.windSlowMs, 4000);
-                }
-              }
-            } else if (!this.playerState.downed) {
-              this.playerWindSlowMs = Math.max(this.playerWindSlowMs, 4000);
-            }
-            for (const e of this.activeEnemies) {
-              if (e.sprite.active) {
-                e.windSlowMs = Math.max(e.windSlowMs ?? 0, 4000);
-              }
-            }
+          // Online the host decides when each room gusts, so everyone in it feels the same one
+          if (net.mode === 'client') continue;
+          if (net.mode === 'host') {
+            const [gx, gy] = key.split(',').map(Number);
+            net.broadcastInteract({ peerId: this.playerState.id, gx, gy, kind: 'gust' });
           }
+          if (key === curKey) this.applyWindGust();
         } else {
           this.roomWindTimers.set(key, next);
         }
@@ -15284,14 +15298,22 @@ export class GameScene extends Phaser.Scene {
           vis.sprite.setScale(remoteGiant ? 1.85 : 1);
         }
         const flashLeft = this.remoteHitFlashMs.get(peerId) ?? 0;
+        // Same colours, in the same order, as a player sees on themselves
+        const statusTint = st.downed
+          ? undefined
+          : StatusEffectManager.has(st.statusEffects, 'acid_burning')
+            ? ACID_BURNING_TINT
+            : StatusEffectManager.has(st.statusEffects, 'burning')
+              ? BURNING_TINT
+              : st.chilled
+                ? WIND_SLOW_TINT
+                : StatusEffectManager.has(st.statusEffects, 'sluggish')
+                  ? 0x55ff88
+                  : undefined;
         if (flashLeft > 0) {
           vis.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
-        } else if (!st.downed && StatusEffectManager.has(st.statusEffects, 'sluggish')) {
-          vis.sprite.setTint(0x55ff88).setTintMode(Phaser.TintModes.MULTIPLY);
-        } else if (!st.downed && st.statusEffects.some((e) => e.id === 'burning' && e.remainingMs > 0)) {
-          vis.sprite.setTint(BURNING_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
-        } else if (!st.downed && st.statusEffects.some((e) => e.id === 'acid_burning' && e.remainingMs > 0)) {
-          vis.sprite.setTint(ACID_BURNING_TINT).setTintMode(Phaser.TintModes.MULTIPLY);
+        } else if (statusTint !== undefined) {
+          vis.sprite.setTint(statusTint).setTintMode(Phaser.TintModes.MULTIPLY);
         } else if (vis.sprite.isTinted) {
           vis.sprite.clearTint();
         }

@@ -361,6 +361,8 @@ export interface PlayerStateSnapshot {
   activeSlot: number;
   inventory: (InventoryItem | null)[];
   statusEffects: ActiveStatusEffect[];
+  // Slowed by a floor 2 wind gust. Not a status effect, so it is sent separately for teammates to see
+  chilled?: boolean;
   inExitReady: boolean;
   animState: 'idle' | 'walk' | 'dodge' | 'attack' | 'downed';
   flipX: boolean;
